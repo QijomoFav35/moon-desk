@@ -658,22 +658,12 @@ export class MarketFeedHub {
         }
       }
 
-      const livePrice =
-        meta.regularMarketPrice ??
-        (candles.length ? candles[candles.length - 1].close : asset.price);
-      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? livePrice;
+      const lastBarClose = candles.length ? candles[candles.length - 1].close : null;
+      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? lastBarClose ?? asset.price;
 
-      asset.price = livePrice;
-      asset.prevClose = prevClose;
-      asset.changePct =
-        prevClose > 0 ? Number((((livePrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
-      asset.high24h = meta.regularMarketDayHigh ?? null;
-      asset.low24h = meta.regularMarketDayLow ?? null;
-      asset.sessionOpen = candles.length ? candles[0].open : prevClose;
-      asset.volume24h = meta.regularMarketVolume ?? null;
-
+      // Determine market state cleanly first so we pick the right live price
       if (targetSymbol === 'XAU/USD') {
-        asset.marketState = 'LIVE FUTURES';
+        asset.marketState = 'LIVE SPOT';
       } else {
         const now = Math.floor(Date.now() / 1000);
         const reg = meta.currentTradingPeriod?.regular;
@@ -687,6 +677,39 @@ export class MarketFeedHub {
           else asset.marketState = 'CLOSED';
         }
       }
+
+      // Align live price with Moon.com:
+      // - Equities outside REGULAR hours: use latest pre/post-market candle close (or Hyperliquid xyz oracle) instead of frozen 4pm regularMarketPrice
+      // - Gold (XAU/USD): rebase GC=F futures to Spot XAU/USD using Hyperliquid xyz:GOLD oracle when available
+      const hlData = this.hl.getForSymbol(targetSymbol);
+      let livePrice =
+        asset.marketState === 'REGULAR'
+          ? meta.regularMarketPrice ?? lastBarClose ?? asset.price
+          : lastBarClose ?? hlData?.oraclePx ?? meta.regularMarketPrice ?? asset.price;
+
+      if (targetSymbol === 'XAU/USD' && hlData?.oraclePx > 0 && lastBarClose > 0) {
+        const futuresBasis = lastBarClose - hlData.oraclePx;
+        // Rebase GC=F futures candles to Spot XAU/USD so chart & TP/SL match spot
+        if (Math.abs(futuresBasis) < 150) {
+          asset.candles = asset.candles.map((c) => ({
+            ...c,
+            open: Number((c.open - futuresBasis).toFixed(2)),
+            high: Number((c.high - futuresBasis).toFixed(2)),
+            low: Number((c.low - futuresBasis).toFixed(2)),
+            close: Number((c.close - futuresBasis).toFixed(2)),
+          }));
+          livePrice = Number(hlData.oraclePx.toFixed(2));
+        }
+      }
+
+      asset.price = livePrice;
+      asset.prevClose = prevClose;
+      asset.changePct =
+        prevClose > 0 ? Number((((livePrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+      asset.high24h = meta.regularMarketDayHigh ?? null;
+      asset.low24h = meta.regularMarketDayLow ?? null;
+      asset.sessionOpen = asset.candles.length ? asset.candles[0].open : prevClose;
+      asset.volume24h = meta.regularMarketVolume ?? null;
 
       if (candles.length >= 12) {
         const dayVol = meta.regularMarketVolume || 0;
