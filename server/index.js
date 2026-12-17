@@ -139,8 +139,10 @@ setInterval(() => {
   }
 }, 1500);
 
-await hub.start();
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[Moon Trade Desk] Server listening on port ${PORT}`);
+});
 
-server.listen(PORT, () => {
-  console.log(`[Moon Trade Desk] Server listening on http://localhost:${PORT}`);
+hub.start().catch((err) => {
+  console.error('[FeedHub] Startup error:', err.message);
 });
