@@ -171,6 +171,29 @@ export class TelegramWatcher {
     }
   }
 
+  sendRadarAlerts(urgentMoves, marketRegime) {
+    if (!this.isConfigured() || !Array.isArray(urgentMoves)) return;
+    const now = Date.now();
+    const RADAR_COOLDOWN_MS = 30 * 60 * 1000;
+
+    for (const m of urgentMoves) {
+      if (!m?.symbol) continue;
+      const key = `radar:${m.symbol}:${m.bias}`;
+      const last = this.lastAlertTs.get(key) || 0;
+      if (now - last < RADAR_COOLDOWN_MS) continue;
+      this.lastAlertTs.set(key, now);
+
+      this._safeSend(
+        [
+          `<b>DESK RADAR [HIGH]: ${m.symbol} — ${m.bias}</b>`,
+          `Regime: ${marketRegime || 'Active'}`,
+          `Trigger: ${m.trigger}`,
+          `Key Level: <b>${m.keyLevel}</b>`,
+        ].join('\n')
+      );
+    }
+  }
+
   _safeSend(text) {
     this.sendMessage(text).catch((err) => {
       console.error('[Telegram] Send failed:', err.message);

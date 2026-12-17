@@ -5,6 +5,7 @@ import SharpFlowPanel from './components/SharpFlowPanel';
 import WhaleAndBook from './components/WhaleAndBook';
 import SetupPanel from './components/SetupPanel';
 import DeskBriefPanel from './components/DeskBriefPanel';
+import MarketRadarPanel from './components/MarketRadarPanel';
 import NewsFeed from './components/NewsFeed';
 import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
 import { calculatePosition, fmtCompactUsd, fmtPrice } from './utils/format';
@@ -511,6 +512,12 @@ export default function App() {
       ) : (
         <div className="section-block empty-state">Connecting to live streams...</div>
       )}
+
+      <MarketRadarPanel
+        marketRadar={snapshot?.marketRadar}
+        briefEngines={snapshot?.briefEngines}
+        onSelectSymbol={handleSelectSymbol}
+      />
 
       <PaperJournal
         trades={trades}

@@ -11,6 +11,7 @@ import { evaluateAssetOpportunity } from './engine.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
+import { MarketRadar } from './marketRadar.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,7 @@ app.use(express.json());
 
 const hub = new MarketFeedHub();
 const telegram = new TelegramWatcher();
+const radar = new MarketRadar();
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -35,6 +37,7 @@ function buildFullPayload(wagerUsd = 100) {
     cryptoProvider: snap.cryptoProvider,
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
+    marketRadar: radar.getLatest(),
     globalSentiment: snap.globalSentiment,
     assets: snap.assets,
     opportunities,
@@ -47,6 +50,20 @@ app.get('/api/health', (_req, res) => {
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
   });
+});
+
+app.post('/api/market-radar', async (_req, res) => {
+  try {
+    const out = await radar.runScan(
+      () => buildFullPayload(100),
+      (moves, regime) => telegram.sendRadarAlerts(moves, regime),
+      true
+    );
+    res.json(out);
+  } catch (err) {
+    console.error('[MarketRadar] Error:', err.message);
+    res.status(502).json({ configured: true, error: err.message });
+  }
 });
 
 app.post('/api/telegram/test', async (_req, res) => {
@@ -173,3 +190,8 @@ server.listen(PORT, '0.0.0.0', () => {
 hub.start().catch((err) => {
   console.error('[FeedHub] Startup error:', err.message);
 });
+
+radar.start(
+  () => buildFullPayload(100),
+  (moves, regime) => telegram.sendRadarAlerts(moves, regime)
+);
