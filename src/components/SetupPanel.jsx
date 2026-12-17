@@ -38,7 +38,7 @@ export default function SetupPanel({
   const isUp = opportunity.direction === 'UP';
   const isDown = opportunity.direction === 'DOWN';
   const isStandAside = opportunity.direction === 'STAND_ASIDE';
-  const highConviction = !isStandAside && opportunity.confidence >= 55;
+  const highConviction = Boolean(opportunity.alertEligible);
   const recommendedLev = opportunity.setup?.leverage ?? 15;
   const currentLev = leverageOverride ?? recommendedLev;
   const levTooHigh = currentLev > recommendedLev * 1.5;
@@ -52,9 +52,23 @@ export default function SetupPanel({
   return (
     <div className="section-block">
       <div className="section-head">
-        <div className="section-title">Moon.com Setup</div>
-        <span className="mono section-sub">Confidence {opportunity.confidence}%</span>
+        <div className="section-title">
+          Moon.com Setup
+          {opportunity.alertEligible && <span className="badge badge-bull">4D Pass</span>}
+        </div>
+        <span className="mono section-sub">{opportunity.strategyName}</span>
       </div>
+
+      {opportunity.filterGates?.length > 0 && (
+        <div className="gate-grid mono">
+          {opportunity.filterGates.map((g) => (
+            <div className={`gate-item ${g.pass ? 'pass' : 'fail'}`} key={g.id}>
+              <span>{g.pass ? '✓' : '×'}</span>
+              <span>{g.label}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {opportunity.guardrailWarning && (
         <div className="guardrail-strip">

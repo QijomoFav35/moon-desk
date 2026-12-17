@@ -939,3 +939,27 @@ body,
   flex-wrap: wrap;
   gap: 10px;
 }
+
+.gate-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+
+.gate-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gate-item.pass {
+  color: var(--bull-bright);
+}
+
+.gate-item.fail {
+  color: var(--ink-muted);
+}

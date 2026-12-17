@@ -120,12 +120,12 @@ export default function App() {
       const asset = snapshot.assets[sym];
       if (!opp || !asset) continue;
 
-      // 1. High-conviction directional setup (>= 65%)
-      if (opp.direction !== 'STAND_ASIDE' && opp.confidence >= 65) {
+      // 1. Backtest-validated 4D strategy setup
+      if (opp.alertEligible) {
         const key = `sig:${sym}:${opp.direction}`;
         if (!lastAlertTsRef.current[key] || now - lastAlertTsRef.current[key] > ALERT_COOLDOWN_MS) {
           lastAlertTsRef.current[key] = now;
-          const msg = `${sym} ${opp.direction} signal (${opp.confidence}% confidence) @ ${fmtPrice(asset.price)}`;
+          const msg = `${sym} ${opp.direction} [${opp.strategyName}] @ ${fmtPrice(asset.price)}`;
           playDeskChime('signal');
           fireBrowserNotification(`Moon Desk: ${sym} ${opp.direction}`, msg);
           setActiveAlert({ sym, msg, ts: now });
@@ -199,9 +199,10 @@ export default function App() {
       const opp = snapshot.opportunities[sym];
       const a = snapshot.assets[sym];
       if (!opp || !a?.price || opp.direction === 'STAND_ASIDE') continue;
-      if (opp.confidence < 55) continue;
-      if (!best || opp.confidence > best.opp.confidence) {
-        best = { sym, opp, asset: a };
+      if (!opp.alertEligible && opp.confidence < 60) continue;
+      const score = (opp.alertEligible ? 100 : 0) + opp.confidence;
+      if (!best || score > best.score) {
+        best = { sym, opp, asset: a, score };
       }
     }
     return best;

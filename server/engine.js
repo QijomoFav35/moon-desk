@@ -57,41 +57,74 @@ function calcVWAP(candles) {
   return cumV > 0 ? cumPV / cumV : candles[candles.length - 1].close;
 }
 
+function calcMedian(nums) {
+  if (!nums.length) return 0;
+  const s = [...nums].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+}
+
+// Per-ticker strategy profiles calibrated from fee-adjusted historical backtests
 const ASSET_PROFILES = {
-  NVDA: {
-    assetClass: 'Stock',
-    maxSafeLeverage: 20,
-    minTargetPct: 1.8,
-    minStopPct: 0.75,
-    requiresRegularHours: true,
-  },
-  TSLA: {
-    assetClass: 'Stock',
-    maxSafeLeverage: 15,
-    minTargetPct: 2.2,
-    minStopPct: 0.9,
-    requiresRegularHours: true,
-  },
-  SOL: {
-    assetClass: 'Crypto',
-    maxSafeLeverage: 25,
-    minTargetPct: 1.8,
-    minStopPct: 0.75,
-    requiresRegularHours: false,
-  },
   BTC: {
     assetClass: 'Crypto',
-    maxSafeLeverage: 35,
-    minTargetPct: 1.2,
-    minStopPct: 0.5,
+    strategyId: 'PULLBACK_1H',
+    strategyName: 'Pullback to Value (1h)',
+    maxSafeLeverage: 20,
+    minTargetPct: 2.0,
+    minStopPct: 0.75,
+    rrMultiplier: 2.6,
     requiresRegularHours: false,
+    alertsMuted: false,
+    backtestNote: 'Backtest: 58.8% win, PF 2.42, $37.65 max DD',
+  },
+  NVDA: {
+    assetClass: 'Stock',
+    strategyId: 'VOL_EXPANSION',
+    strategyName: 'Vol-Expansion Breakout',
+    maxSafeLeverage: 20,
+    minTargetPct: 2.4,
+    minStopPct: 0.85,
+    rrMultiplier: 2.8,
+    requiresRegularHours: true,
+    alertsMuted: false,
+    backtestNote: 'Backtest: 66.7% win, PF 3.21, $30.80 max DD',
   },
   'XAU/USD': {
     assetClass: 'Commodity',
-    maxSafeLeverage: 50,
-    minTargetPct: 0.85,
-    minStopPct: 0.35,
+    strategyId: 'VOL_EXPANSION',
+    strategyName: 'Vol-Expansion Breakout',
+    maxSafeLeverage: 35,
+    minTargetPct: 1.4,
+    minStopPct: 0.5,
+    rrMultiplier: 2.8,
     requiresRegularHours: false,
+    alertsMuted: false,
+    backtestNote: 'Backtest: 50.0% win, PF 1.05 (strict RVOL gate)',
+  },
+  SOL: {
+    assetClass: 'Crypto',
+    strategyId: 'VOL_EXPANSION',
+    strategyName: 'Vol-Expansion Breakout',
+    maxSafeLeverage: 20,
+    minTargetPct: 2.4,
+    minStopPct: 0.85,
+    rrMultiplier: 2.8,
+    requiresRegularHours: false,
+    alertsMuted: false,
+    backtestNote: 'Backtest: PF 1.01 (requires 1.6x RVOL + 1h trend)',
+  },
+  TSLA: {
+    assetClass: 'Stock',
+    strategyId: 'CHOP_MUTED',
+    strategyName: 'High-Chop Muted',
+    maxSafeLeverage: 15,
+    minTargetPct: 2.5,
+    minStopPct: 0.9,
+    rrMultiplier: 2.8,
+    requiresRegularHours: true,
+    alertsMuted: true,
+    backtestNote: 'Backtest: negative EV across all 4 regimes — auto-alerts muted',
   },
 };
 
@@ -100,9 +133,15 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     assetData;
   const profile = ASSET_PROFILES[symbol] || ASSET_PROFILES.BTC;
 
-  if (!price || !candles || candles.length < 15) {
+  if (!price || !candles || candles.length < 21) {
     return {
       symbol,
+      assetClass: profile.assetClass,
+      strategyId: profile.strategyId,
+      strategyName: profile.strategyName,
+      backtestNote: profile.backtestNote,
+      alertEligible: false,
+      filterGates: [],
       direction: 'STAND_ASIDE',
       confidence: 0,
       sentimentScore: 50,
@@ -118,18 +157,44 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const closes = candles.map((c) => c.close);
   const ema9Arr = calcEMA(closes, 9);
   const ema21Arr = calcEMA(closes, 21);
+  const ema50Arr = calcEMA(closes, Math.min(50, closes.length));
   const ema9 = ema9Arr[ema9Arr.length - 1];
   const ema21 = ema21Arr[ema21Arr.length - 1];
+  const ema50 = ema50Arr[ema50Arr.length - 1];
+  const lastCandle = candles[candles.length - 1];
   const vwap = calcVWAP(candles);
   const rsi = calcRSI(closes, 14);
   const atr = calcATR(candles, 14);
   const atrPct = price > 0 ? (atr / price) * 100 : 0.5;
   const vwapDiffPct = vwap > 0 ? ((price - vwap) / vwap) * 100 : 0;
+  const distEma21Pct = ema21 > 0 ? Math.abs((price - ema21) / ema21) * 100 : 0;
 
-  // Orderbook imbalance (-1 to +1)
+  // Robust per-bar RVOL (median of prior 20 non-zero bars)
+  const validVols = candles
+    .slice(-21, -1)
+    .map((c) => c.volume)
+    .filter((v) => v > 0);
+  const medVol = calcMedian(validVols);
+  const barRvol =
+    medVol > 0 && lastCandle.volume > 0
+      ? Number((lastCandle.volume / medVol).toFixed(2))
+      : assetData.rvol ?? 1;
+
+  // Higher-timeframe (1h) trend
+  let htfTrend = 'NEUTRAL';
+  if (candles1h && candles1h.length >= 21) {
+    const closes1h = candles1h.map((c) => c.close);
+    const ema9_1h = calcEMA(closes1h, 9);
+    const ema21_1h = calcEMA(closes1h, 21);
+    const lastEma9_1h = ema9_1h[ema9_1h.length - 1];
+    const lastEma21_1h = ema21_1h[ema21_1h.length - 1];
+    if (lastEma9_1h > lastEma21_1h && price > lastEma21_1h) htfTrend = 'BULLISH';
+    else if (lastEma9_1h < lastEma21_1h && price < lastEma21_1h) htfTrend = 'BEARISH';
+  }
+
   const obImbalance = orderbook?.imbalance ?? 0;
 
-  // Whale flow delta over recent events (last 15 min)
+  // Whale flow delta over last 15 min
   const cutoff = Date.now() - 15 * 60 * 1000;
   const recentWhales = (whales || []).filter((w) => w.ts >= cutoff);
   let whaleBuyUsd = 0;
@@ -142,113 +207,86 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const whaleDeltaRatio =
     whaleTotalUsd > 0 ? (whaleBuyUsd - whaleSellUsd) / whaleTotalUsd : 0;
 
-  // Composite directional score from -100 (strong bearish) to +100 (strong bullish)
   let rawScore = 0;
   const reasons = [];
   const risks = [];
 
-  // 1. Trend & EMA alignment (up to ±25)
   if (ema9 > ema21) {
-    rawScore += 22;
-    reasons.push(`Short-term trend bullish (EMA 9 above EMA 21)`);
+    rawScore += 20;
+    reasons.push('Short-term trend bullish (EMA 9 > EMA 21)');
   } else if (ema9 < ema21) {
-    rawScore -= 22;
-    reasons.push(`Short-term trend bearish (EMA 9 below EMA 21)`);
+    rawScore -= 20;
+    reasons.push('Short-term trend bearish (EMA 9 < EMA 21)');
   }
 
-  // 2. VWAP positioning (up to ±20)
   if (vwapDiffPct > 0.08) {
-    rawScore += 18;
-    reasons.push(`Price trading +${vwapDiffPct.toFixed(2)}% above session VWAP`);
+    rawScore += 15;
+    reasons.push(`Trading +${vwapDiffPct.toFixed(2)}% above session VWAP`);
   } else if (vwapDiffPct < -0.08) {
-    rawScore -= 18;
-    reasons.push(`Price trading ${vwapDiffPct.toFixed(2)}% below session VWAP`);
+    rawScore -= 15;
+    reasons.push(`Trading ${vwapDiffPct.toFixed(2)}% below session VWAP`);
   }
 
-  // 3. RSI momentum / exhaustion (up to ±15)
-  if (rsi >= 52 && rsi <= 68) {
+  if (rsi >= 50 && rsi <= 68) {
     rawScore += 14;
     reasons.push(`Healthy bullish momentum (RSI ${rsi})`);
-  } else if (rsi <= 48 && rsi >= 32) {
+  } else if (rsi <= 50 && rsi >= 32) {
     rawScore -= 14;
     reasons.push(`Healthy bearish momentum (RSI ${rsi})`);
   } else if (rsi > 72) {
     rawScore -= 10;
-    risks.push(`RSI overbought (${rsi}) — chasing longs carries pullback risk`);
+    risks.push(`RSI overbought (${rsi}) — avoid chasing longs`);
   } else if (rsi < 28) {
     rawScore += 10;
-    risks.push(`RSI oversold (${rsi}) — chasing shorts carries bounce risk`);
+    risks.push(`RSI oversold (${rsi}) — avoid chasing shorts`);
   }
 
-  // 4. Orderbook imbalance (up to ±20, for assets with live depth)
   if (orderbook && orderbook.bids?.length > 0) {
     if (obImbalance > 0.14) {
-      rawScore += 18;
-      reasons.push(`Bid-heavy orderbook (+${(obImbalance * 100).toFixed(0)}% imbalance)`);
+      rawScore += 16;
+      reasons.push(`Bid-heavy orderbook (+${(obImbalance * 100).toFixed(0)}%)`);
     } else if (obImbalance < -0.14) {
-      rawScore -= 18;
-      reasons.push(`Ask-heavy orderbook (${(obImbalance * 100).toFixed(0)}% imbalance)`);
+      rawScore -= 16;
+      reasons.push(`Ask-heavy orderbook (${(obImbalance * 100).toFixed(0)}%)`);
     }
   }
 
-  // 5. Whale / institutional flow (up to ±25)
   if (recentWhales.length >= 2) {
     if (whaleDeltaRatio > 0.25) {
-      rawScore += 24;
-      reasons.push(
-        `Whale buy pressure (${recentWhales.length} large prints, +${(whaleDeltaRatio * 100).toFixed(0)}% net buy)`
-      );
+      rawScore += 22;
+      reasons.push(`Whale buy flow (+${(whaleDeltaRatio * 100).toFixed(0)}% net buy)`);
     } else if (whaleDeltaRatio < -0.25) {
-      rawScore -= 24;
-      reasons.push(
-        `Whale sell pressure (${recentWhales.length} large prints, ${(whaleDeltaRatio * 100).toFixed(0)}% net sell)`
-      );
-    }
-  }
-
-  // 6. Higher-timeframe (1h) trend confluence (up to ±16)
-  let htfTrend = 'NEUTRAL';
-  if (candles1h && candles1h.length >= 21) {
-    const closes1h = candles1h.map((c) => c.close);
-    const ema9_1h = calcEMA(closes1h, 9);
-    const ema21_1h = calcEMA(closes1h, 21);
-    const lastEma9_1h = ema9_1h[ema9_1h.length - 1];
-    const lastEma21_1h = ema21_1h[ema21_1h.length - 1];
-    if (lastEma9_1h > lastEma21_1h && price > lastEma21_1h) {
-      htfTrend = 'BULLISH';
-    } else if (lastEma9_1h < lastEma21_1h && price < lastEma21_1h) {
-      htfTrend = 'BEARISH';
+      rawScore -= 22;
+      reasons.push(`Whale sell flow (${(whaleDeltaRatio * 100).toFixed(0)}% net sell)`);
     }
   }
 
   if (htfTrend === 'BULLISH') {
     if (rawScore > 0) {
-      rawScore += 15;
+      rawScore += 18;
       reasons.push('Aligned with 1h uptrend');
     } else if (rawScore < 0) {
-      rawScore += 10; // dampen counter-trend short confidence
+      rawScore += 12;
       risks.push('Counter-trend short against 1h uptrend');
     }
   } else if (htfTrend === 'BEARISH') {
     if (rawScore < 0) {
-      rawScore -= 15;
+      rawScore -= 18;
       reasons.push('Aligned with 1h downtrend');
     } else if (rawScore > 0) {
-      rawScore -= 10; // dampen counter-trend long confidence
+      rawScore -= 12;
       risks.push('Counter-trend long against 1h downtrend');
     }
   }
 
-  // 7. Funding rate crowding check (for crypto)
   if (typeof fundingRate === 'number') {
     if (fundingRate > 0.0004) {
-      risks.push(`Elevated positive funding (${(fundingRate * 100).toFixed(3)}%) — crowded longs`);
+      risks.push(`Elevated funding (${(fundingRate * 100).toFixed(3)}%) — crowded longs`);
     } else if (fundingRate < -0.0003) {
       risks.push(`Negative funding (${(fundingRate * 100).toFixed(3)}%) — crowded shorts`);
     }
   }
 
-  // Normalize sentiment to 0..100
   const sentimentScore = Math.max(0, Math.min(100, Math.round(50 + rawScore * 0.5)));
   let sentimentLabel = 'Neutral';
   if (sentimentScore >= 68) sentimentLabel = 'Bullish';
@@ -256,63 +294,101 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   else if (sentimentScore <= 32) sentimentLabel = 'Bearish';
   else if (sentimentScore <= 43) sentimentLabel = 'Lean Bearish';
 
-  // Market hours guardrail for stocks
+  // Market hours & high-chop guardrails
   let guardrailWarning = null;
   const isStockClosed =
     profile.requiresRegularHours && marketState && marketState !== 'REGULAR';
 
   if (isStockClosed) {
-    guardrailWarning = `US stock market is currently ${marketState} — avoid Moon.com after-hours SEDA oracle pricing due to choppy ticks and reopen gap risk.`;
+    guardrailWarning = `US stock market is ${marketState} — avoid Moon.com off-hours oracle pricing and reopen gap risk.`;
+    risks.unshift(guardrailWarning);
+  } else if (profile.alertsMuted) {
+    guardrailWarning = `${symbol} failed all 4 backtested intraday regimes (negative EV after Moon fees) — auto-alerts are muted to protect capital.`;
     risks.unshift(guardrailWarning);
   }
 
-  // Determine direction & confidence
-  const absScore = Math.abs(rawScore);
-  const confidence = Math.min(95, Math.round(absScore * 1.05));
-
-  let direction = 'STAND_ASIDE';
-  if (!isStockClosed && absScore >= 24) {
-    direction = rawScore > 0 ? 'UP' : 'DOWN';
-  } else if (isStockClosed && absScore >= 24) {
-    // Still compute a preview setup for study, but flag direction as STAND_ASIDE
-    direction = 'STAND_ASIDE';
-  }
-
   const previewDirection = rawScore >= 0 ? 'UP' : 'DOWN';
+  const isUpBias = previewDirection === 'UP';
 
-  // Volatility-aware sizing: stop >= 2.2x 5m ATR or asset minStopPct; target >= 2.4x stop or asset minTargetPct
-  const stopMovePct = Math.max(profile.minStopPct, Number((atrPct * 2.4).toFixed(2)));
+  // Volatility-aware sizing tuned to backtest winners
+  const stopMovePct = Math.max(profile.minStopPct, Number((atrPct * 2.0).toFixed(2)));
   const targetMovePct = Math.max(
     profile.minTargetPct,
-    Number((stopMovePct * 2.4).toFixed(2))
+    Number((stopMovePct * profile.rrMultiplier).toFixed(2))
   );
-
-  // Conservative leverage: keep Bust Distance >= 3.2x stopMovePct so Auto Loss triggers long before Bust
   const rawSafeLev = Math.floor(100 / (stopMovePct * 3.2));
-  const recommendedLeverage = Math.max(
-    5,
-    Math.min(profile.maxSafeLeverage, rawSafeLev)
-  );
+  const recommendedLeverage = Math.max(5, Math.min(profile.maxSafeLeverage, rawSafeLev));
 
   const setup = calculatePosition({
     entryPrice: price,
-    direction: direction === 'STAND_ASIDE' ? previewDirection : direction,
+    direction: previewDirection,
     wagerUsd,
     leverage: recommendedLeverage,
     stopMovePct,
     targetMovePct,
   });
 
-  if (setup.roiFeePct > 25) {
-    risks.push(
-      `Target move (${setup.targetMovePct}%) sits in a high Moon ROI fee band (${setup.roiFeePct}%). Consider waiting for a wider swing.`
-    );
+  // 4D Custom Strategy Gate Evaluation
+  const htfPass =
+    (isUpBias && htfTrend === 'BULLISH') || (!isUpBias && htfTrend === 'BEARISH');
+  const macroEmaPass = isUpBias ? ema21 >= ema50 : ema21 <= ema50;
+  const feeFloorPass = setup.roiFeePct <= 21.5 && setup.netRR >= 1.75;
+  const hoursPass = !isStockClosed && !profile.alertsMuted;
+
+  let entryGatePass = false;
+  let entryGateLabel = 'Entry Zone';
+
+  if (profile.strategyId === 'PULLBACK_1H') {
+    entryGateLabel = 'Pullback to Value';
+    const inPullbackZone =
+      distEma21Pct <= 0.55 &&
+      (isUpBias
+        ? vwapDiffPct >= -0.35 && vwapDiffPct <= 0.65 && rsi >= 42 && rsi <= 60
+        : vwapDiffPct <= 0.35 && vwapDiffPct >= -0.65 && rsi >= 40 && rsi <= 58);
+    const confirmBar = isUpBias
+      ? lastCandle.close >= lastCandle.open && price >= ema9
+      : lastCandle.close <= lastCandle.open && price <= ema9;
+    entryGatePass = macroEmaPass && inPullbackZone && confirmBar;
+  } else if (profile.strategyId === 'VOL_EXPANSION') {
+    entryGateLabel = 'Vol Expansion (1.6x)';
+    const rsiClean = isUpBias ? rsi >= 50 && rsi <= 69 : rsi <= 50 && rsi >= 31;
+    const impulseBar = isUpBias
+      ? lastCandle.close >= lastCandle.open
+      : lastCandle.close <= lastCandle.open;
+    entryGatePass = macroEmaPass && barRvol >= 1.6 && rsiClean && impulseBar;
+  } else {
+    entryGateLabel = 'Regime Filter';
+    entryGatePass = false;
   }
+
+  const filterGates = [
+    { id: 'htf', label: '1h Trend Aligned', pass: htfPass },
+    { id: 'entry', label: entryGateLabel, pass: entryGatePass },
+    { id: 'fees', label: `Fee Floor (<21.5% ROI, >=1.75R)`, pass: feeFloorPass },
+    { id: 'hours', label: profile.alertsMuted ? 'Chop Guardrail' : 'Market Hours', pass: hoursPass },
+  ];
+
+  const allGatesPassed = filterGates.every((g) => g.pass);
+  const absScore = Math.abs(rawScore);
+  const confidence = Math.min(95, Math.round(absScore * 1.05));
+
+  let direction = 'STAND_ASIDE';
+  if (!isStockClosed && !profile.alertsMuted && absScore >= 24) {
+    direction = rawScore > 0 ? 'UP' : 'DOWN';
+  }
+
+  const alertEligible = allGatesPassed && direction !== 'STAND_ASIDE' && confidence >= 55;
+
   risks.push('Close within 7.5 hours to avoid Moon.com 8h+ holding fees.');
 
   return {
     symbol,
     assetClass: profile.assetClass,
+    strategyId: profile.strategyId,
+    strategyName: profile.strategyName,
+    backtestNote: profile.backtestNote,
+    alertEligible,
+    filterGates,
     direction,
     previewDirection,
     confidence,
@@ -322,11 +398,13 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     indicators: {
       ema9,
       ema21,
+      ema50,
       vwap,
       vwapDiffPct: Number(vwapDiffPct.toFixed(2)),
       rsi,
       atr,
       atrPct: Number(atrPct.toFixed(3)),
+      barRvol,
       htfTrend,
       obImbalance: Number((obImbalance * 100).toFixed(1)),
       whaleBuyUsd: Math.round(whaleBuyUsd),

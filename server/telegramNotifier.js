@@ -130,16 +130,10 @@ export class TelegramWatcher {
         continue;
       }
 
-      // 2. Check for new high-conviction opportunity
+      // 2. Check for new backtest-validated 4D strategy opportunity
+      if (!opp.alertEligible) continue;
       if (opp.direction === 'STAND_ASIDE') continue;
       if (opp.confidence < minConf) continue;
-
-      const htf = opp.indicators?.htfTrend || 'NEUTRAL';
-      const htfAligned =
-        (opp.direction === 'UP' && htf === 'BULLISH') ||
-        (opp.direction === 'DOWN' && htf === 'BEARISH') ||
-        (htf === 'NEUTRAL' && opp.confidence >= 72);
-      if (!htfAligned) continue;
 
       const lastTs = this.lastAlertTs.get(sym) || 0;
       if (now - lastTs < SIGNAL_COOLDOWN_MS) continue;
@@ -162,6 +156,7 @@ export class TelegramWatcher {
       this._safeSend(
         [
           `<b>${sym} — ${dirLabel} (${opp.confidence}% conf)</b>`,
+          `Strategy: <b>${opp.strategyName || '4D Strategy'}</b>`,
           `Entry: <b>${fmtP(asset.price)}</b>  |  Leverage: <b>${s.leverage}x</b>`,
           `Exit (Auto Profit): <b>${fmtP(s.autoProfitPrice)}</b> (+${s.targetMovePct}%)`,
           `Stop (Auto Loss): <b>${fmtP(s.autoLossPrice)}</b> (-${s.stopMovePct}%)`,
