@@ -161,7 +161,7 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const ema9 = ema9Arr[ema9Arr.length - 1];
   const ema21 = ema21Arr[ema21Arr.length - 1];
   const ema50 = ema50Arr[ema50Arr.length - 1];
-  const lastCandle = candles[candles.length - 1];
+  const closedCandle = candles[candles.length - 2] || candles[candles.length - 1];
   const vwap = calcVWAP(candles);
   const rsi = calcRSI(closes, 14);
   const atr = calcATR(candles, 14);
@@ -169,15 +169,22 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const vwapDiffPct = vwap > 0 ? ((price - vwap) / vwap) * 100 : 0;
   const distEma21Pct = ema21 > 0 ? Math.abs((price - ema21) / ema21) * 100 : 0;
 
-  // Robust per-bar RVOL (median of prior 20 non-zero bars)
+  // Guard 1 & 4: Evaluate closed candle body efficiency & post-close retrace
+  const closedRange = Math.max(0, closedCandle.high - closedCandle.low);
+  const closedBody = Math.abs(closedCandle.close - closedCandle.open);
+  const bodyRatio = closedRange > 0 ? Number((closedBody / closedRange).toFixed(2)) : 0;
+  const closePos =
+    closedRange > 0 ? Number(((closedCandle.close - closedCandle.low) / closedRange).toFixed(2)) : 0.5;
+
+  // Robust per-bar RVOL on closed candle (median of prior 20 non-zero bars)
   const validVols = candles
-    .slice(-21, -1)
+    .slice(-22, -2)
     .map((c) => c.volume)
     .filter((v) => v > 0);
   const medVol = calcMedian(validVols);
   const barRvol =
-    medVol > 0 && lastCandle.volume > 0
-      ? Number((lastCandle.volume / medVol).toFixed(2))
+    medVol > 0 && closedCandle.volume > 0
+      ? Number((closedCandle.volume / medVol).toFixed(2))
       : assetData.rvol ?? 1;
 
   // Higher-timeframe (1h) trend
@@ -193,19 +200,42 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   }
 
   const obImbalance = orderbook?.imbalance ?? 0;
+  const obPersistenceRatio = orderbook?.persistenceRatio ?? 1;
+  const obSpoofSuspected = Boolean(orderbook?.spoofSuspected);
 
-  // Whale flow delta over last 15 min
+  // Guard 3: Clustered whale flow (>=3 prints across >=45s) + absorption trap detector
   const cutoff = Date.now() - 15 * 60 * 1000;
   const recentWhales = (whales || []).filter((w) => w.ts >= cutoff);
   let whaleBuyUsd = 0;
   let whaleSellUsd = 0;
+  let buyPriceWeighted = 0;
+  let sellPriceWeighted = 0;
+  let minWhaleTs = Infinity;
+  let maxWhaleTs = 0;
   for (const w of recentWhales) {
-    if (w.side === 'BUY') whaleBuyUsd += w.usdValue;
-    else whaleSellUsd += w.usdValue;
+    if (w.ts < minWhaleTs) minWhaleTs = w.ts;
+    if (w.ts > maxWhaleTs) maxWhaleTs = w.ts;
+    if (w.side === 'BUY') {
+      whaleBuyUsd += w.usdValue;
+      buyPriceWeighted += w.usdValue * w.price;
+    } else {
+      whaleSellUsd += w.usdValue;
+      sellPriceWeighted += w.usdValue * w.price;
+    }
   }
   const whaleTotalUsd = whaleBuyUsd + whaleSellUsd;
   const whaleDeltaRatio =
     whaleTotalUsd > 0 ? (whaleBuyUsd - whaleSellUsd) / whaleTotalUsd : 0;
+  const whaleSpanMs = recentWhales.length >= 2 ? maxWhaleTs - minWhaleTs : 0;
+  const avgWhaleBuyPrice = whaleBuyUsd > 0 ? buyPriceWeighted / whaleBuyUsd : null;
+  const avgWhaleSellPrice = whaleSellUsd > 0 ? sellPriceWeighted / whaleSellUsd : null;
+
+  let absorptionTrap = false;
+  if (recentWhales.length >= 3 && whaleDeltaRatio > 0.35 && avgWhaleBuyPrice && price < avgWhaleBuyPrice * 0.999) {
+    absorptionTrap = true;
+  } else if (recentWhales.length >= 3 && whaleDeltaRatio < -0.35 && avgWhaleSellPrice && price > avgWhaleSellPrice * 1.001) {
+    absorptionTrap = true;
+  }
 
   let rawScore = 0;
   const reasons = [];
@@ -241,23 +271,31 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     risks.push(`RSI oversold (${rsi}) — avoid chasing shorts`);
   }
 
+  // Guard 2: Only score persistent orderbook imbalance (>=70% over 30s)
   if (orderbook && orderbook.bids?.length > 0) {
-    if (obImbalance > 0.14) {
-      rawScore += 16;
-      reasons.push(`Bid-heavy orderbook (+${(obImbalance * 100).toFixed(0)}%)`);
-    } else if (obImbalance < -0.14) {
-      rawScore -= 16;
-      reasons.push(`Ask-heavy orderbook (${(obImbalance * 100).toFixed(0)}%)`);
+    if (obSpoofSuspected) {
+      risks.push('Orderbook wall flickering (<65% 30s persistence — possible spoof)');
+    } else if (obPersistenceRatio >= 0.7) {
+      if (obImbalance > 0.14) {
+        rawScore += 16;
+        reasons.push(`Persistent bid depth (+${(obImbalance * 100).toFixed(0)}%)`);
+      } else if (obImbalance < -0.14) {
+        rawScore -= 16;
+        reasons.push(`Persistent ask depth (${(obImbalance * 100).toFixed(0)}%)`);
+      }
     }
   }
 
-  if (recentWhales.length >= 2) {
+  // Guard 3: Require clustered prints (>=3 over >=45s) and no absorption trap
+  if (absorptionTrap) {
+    risks.push('Whale prints failing to move price — possible absorption/distribution trap');
+  } else if (recentWhales.length >= 3 && whaleSpanMs >= 45000) {
     if (whaleDeltaRatio > 0.25) {
       rawScore += 22;
-      reasons.push(`Whale buy flow (+${(whaleDeltaRatio * 100).toFixed(0)}% net buy)`);
+      reasons.push(`Sustained whale buy flow (+${(whaleDeltaRatio * 100).toFixed(0)}%)`);
     } else if (whaleDeltaRatio < -0.25) {
       rawScore -= 22;
-      reasons.push(`Whale sell flow (${(whaleDeltaRatio * 100).toFixed(0)}% net sell)`);
+      reasons.push(`Sustained whale sell flow (${(whaleDeltaRatio * 100).toFixed(0)}%)`);
     }
   }
 
@@ -328,7 +366,36 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     targetMovePct,
   });
 
-  // 4D Custom Strategy Gate Evaluation
+  // Anti-Manipulation / Anti-Wash Integrity Checks
+  const washChurnDetected = barRvol >= 1.6 && bodyRatio < 0.45;
+  if (washChurnDetected) {
+    risks.push(`High volume (${barRvol}x) with weak candle body (${Math.round(bodyRatio * 100)}%) — possible wash/churn`);
+  }
+
+  // Guard 4: Check if live price retraced >45% of the closed impulse bar
+  let retraceFailed = false;
+  if (closedBody > 0) {
+    const closedIsUp = closedCandle.close > closedCandle.open;
+    if (isUpBias && closedIsUp && price < closedCandle.close - closedBody * 0.45) {
+      retraceFailed = true;
+      risks.push('Live price retraced >45% of impulse bar — possible fakeout');
+    } else if (!isUpBias && !closedIsUp && price > closedCandle.close + closedBody * 0.45) {
+      retraceFailed = true;
+      risks.push('Live price retraced >45% of impulse bar — possible fakeout');
+    }
+  }
+
+  // Guard 5: Cross-venue price divergence (>0.15% vs Kraken on crypto)
+  const venueDivergencePct = assetData.venueDivergencePct ?? 0;
+  const venueDivergenceHigh = venueDivergencePct > 0.15;
+  if (venueDivergenceHigh) {
+    risks.push(`Cross-venue price divergence (${venueDivergencePct}% vs Kraken) — possible single-venue wick`);
+  }
+
+  const integrityPass =
+    !washChurnDetected && !obSpoofSuspected && !absorptionTrap && !retraceFailed && !venueDivergenceHigh;
+
+  // 4D + Integrity Custom Strategy Gate Evaluation
   const htfPass =
     (isUpBias && htfTrend === 'BULLISH') || (!isUpBias && htfTrend === 'BEARISH');
   const macroEmaPass = isUpBias ? ema21 >= ema50 : ema21 <= ema50;
@@ -346,15 +413,15 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
         ? vwapDiffPct >= -0.35 && vwapDiffPct <= 0.65 && rsi >= 42 && rsi <= 60
         : vwapDiffPct <= 0.35 && vwapDiffPct >= -0.65 && rsi >= 40 && rsi <= 58);
     const confirmBar = isUpBias
-      ? lastCandle.close >= lastCandle.open && price >= ema9
-      : lastCandle.close <= lastCandle.open && price <= ema9;
+      ? closedCandle.close >= closedCandle.open && price >= ema9
+      : closedCandle.close <= closedCandle.open && price <= ema9;
     entryGatePass = macroEmaPass && inPullbackZone && confirmBar;
   } else if (profile.strategyId === 'VOL_EXPANSION') {
     entryGateLabel = 'Vol Expansion (1.6x)';
     const rsiClean = isUpBias ? rsi >= 50 && rsi <= 69 : rsi <= 50 && rsi >= 31;
     const impulseBar = isUpBias
-      ? lastCandle.close >= lastCandle.open
-      : lastCandle.close <= lastCandle.open;
+      ? closedCandle.close > closedCandle.open && bodyRatio >= 0.45 && closePos >= 0.68
+      : closedCandle.close < closedCandle.open && bodyRatio >= 0.45 && closePos <= 0.32;
     entryGatePass = macroEmaPass && barRvol >= 1.6 && rsiClean && impulseBar;
   } else {
     entryGateLabel = 'Regime Filter';
@@ -364,7 +431,8 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const filterGates = [
     { id: 'htf', label: '1h Trend Aligned', pass: htfPass },
     { id: 'entry', label: entryGateLabel, pass: entryGatePass },
-    { id: 'fees', label: `Fee Floor (<21.5% ROI, >=1.75R)`, pass: feeFloorPass },
+    { id: 'integrity', label: 'Anti-Wash / Spoof', pass: integrityPass },
+    { id: 'fees', label: `Fee Floor (<21.5% ROI)`, pass: feeFloorPass },
     { id: 'hours', label: profile.alertsMuted ? 'Chop Guardrail' : 'Market Hours', pass: hoursPass },
   ];
 
@@ -405,8 +473,18 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
       atr,
       atrPct: Number(atrPct.toFixed(3)),
       barRvol,
+      bodyRatio,
       htfTrend,
       obImbalance: Number((obImbalance * 100).toFixed(1)),
+      obPersistenceRatio,
+      venueDivergencePct,
+      integrityFlags: {
+        washChurnDetected,
+        obSpoofSuspected,
+        absorptionTrap,
+        retraceFailed,
+        venueDivergenceHigh,
+      },
       whaleBuyUsd: Math.round(whaleBuyUsd),
       whaleSellUsd: Math.round(whaleSellUsd),
       whaleCount15m: recentWhales.length,

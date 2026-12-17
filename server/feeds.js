@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 const BINANCE_REST = 'https://api.binance.com';
 const BINANCE_FAPI = 'https://fapi.binance.com';
 const COINBASE_REST = 'https://api.exchange.coinbase.com';
+const KRAKEN_TICKER = 'https://api.kraken.com/0/public/Ticker';
 const YAHOO_CHART = 'https://query1.finance.yahoo.com/v8/finance/chart';
 const YAHOO_SEARCH = 'https://query1.finance.yahoo.com/v1/finance/search';
 
@@ -75,8 +76,13 @@ export class MarketFeedHub {
         bidTotalUsd: 0,
         askTotalUsd: 0,
         imbalance: 0,
+        persistenceRatio: 1,
+        spoofSuspected: false,
         source: assetClass === 'Stock' ? 'Volume Sweep Proxy' : 'L2 Orderbook',
       },
+      obHistory: [],
+      crossVenuePrice: null,
+      venueDivergencePct: 0,
       whales: [], // newest first, capped at 40
       news: [], // latest 5 live headlines
       lastUpdate: null,
@@ -89,6 +95,7 @@ export class MarketFeedHub {
 
     await Promise.allSettled([
       this.fetchCryptoKlinesAnd24h(),
+      this.fetchKrakenCrossVenue(),
       this.fetchAll1hCandles(),
       this.fetchFuturesDerivatives(),
       this.fetchYahooAsset('NVDA', 'NVDA'),
@@ -112,6 +119,7 @@ export class MarketFeedHub {
     this.intervals.push(
       setInterval(() => {
         this.fetchCryptoKlinesAnd24h();
+        this.fetchKrakenCrossVenue();
       }, 15000)
     );
 
@@ -336,14 +344,64 @@ export class MarketFeedHub {
     const bidTotalUsd = bids.reduce((s, b) => s + b.usd, 0);
     const askTotalUsd = asks.reduce((s, a) => s + a.usd, 0);
     const total = bidTotalUsd + askTotalUsd;
+    const imbalance = total > 0 ? (bidTotalUsd - askTotalUsd) / total : 0;
+
+    // 30-second rolling orderbook persistence check to filter spoof walls
+    const now = Date.now();
+    asset.obHistory.push({ ts: now, imbalance });
+    const cutoff = now - 30000;
+    asset.obHistory = asset.obHistory.filter((h) => h.ts >= cutoff).slice(-40);
+
+    let persistenceRatio = 1;
+    let spoofSuspected = false;
+    if (asset.obHistory.length >= 4 && Math.abs(imbalance) > 0.14) {
+      const sign = imbalance > 0 ? 1 : -1;
+      const consistent = asset.obHistory.filter(
+        (h) => h.imbalance * sign > 0.12
+      ).length;
+      persistenceRatio = Number((consistent / asset.obHistory.length).toFixed(2));
+      if (Math.abs(imbalance) > 0.25 && persistenceRatio < 0.65) {
+        spoofSuspected = true;
+      }
+    }
+
     asset.orderbook = {
       bids,
       asks,
       bidTotalUsd: Math.round(bidTotalUsd),
       askTotalUsd: Math.round(askTotalUsd),
-      imbalance: total > 0 ? (bidTotalUsd - askTotalUsd) / total : 0,
+      imbalance,
+      persistenceRatio,
+      spoofSuspected,
       source,
     };
+  }
+
+  async fetchKrakenCrossVenue() {
+    try {
+      const res = await fetch(`${KRAKEN_TICKER}?pair=XBTUSD,SOLUSD`, {
+        headers: { 'User-Agent': 'MoonTradeDesk/1.0' },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const result = json?.result || {};
+      const pairs = [
+        ['BTC', result.XXBTZUSD || result.XBTUSD],
+        ['SOL', result.SOLUSD],
+      ];
+      for (const [sym, info] of pairs) {
+        const kPrice = info?.c?.[0] ? parseFloat(info.c[0]) : null;
+        const asset = this.assets[sym];
+        if (kPrice && asset?.price) {
+          asset.crossVenuePrice = kPrice;
+          asset.venueDivergencePct = Number(
+            (Math.abs((asset.price - kPrice) / kPrice) * 100).toFixed(3)
+          );
+        }
+      }
+    } catch {
+      // Cross-venue check optional
+    }
   }
 
   _pushWhale(asset, event) {

@@ -31,6 +31,9 @@ function buildContextPrompt(asset, opp, setup, globalSentiment) {
     microstructure: {
       orderbookSource: asset.orderbook?.source,
       orderbookImbalancePct: ind.obImbalance,
+      orderbookPersistence30s: ind.obPersistenceRatio,
+      venueDivergenceVsKrakenPct: ind.venueDivergencePct,
+      antiManipulationFlags: ind.integrityFlags,
       whaleBuy15mUsd: ind.whaleBuyUsd,
       whaleSell15mUsd: ind.whaleSellUsd,
       recentWhaleEvents: recentWhales,
