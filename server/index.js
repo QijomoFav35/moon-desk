@@ -8,6 +8,9 @@ import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
 import { MarketFeedHub } from './feeds.js';
 import { evaluateAssetOpportunity } from './engine.js';
+import { buildAllSetups } from './setupEngine.js';
+import { getSignalCatalog } from './signals/index.js';
+import { TrackRecordService } from './trackRecord.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
@@ -28,6 +31,7 @@ const store = new StateStore();
 const hub = new MarketFeedHub(store);
 const telegram = new TelegramWatcher();
 const radar = new MarketRadar(store);
+const trackRecord = new TrackRecordService(store);
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -41,8 +45,11 @@ function buildFullPayload(wagerUsd = 100) {
       snap.assets
     );
   }
+  const setups = buildAllSetups(snap.assets, snap.benchmarks);
   return {
     ts: snap.ts,
+    stale: snap.stale,
+    rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
@@ -51,16 +58,22 @@ function buildFullPayload(wagerUsd = 100) {
     benchmarks: snap.benchmarks,
     assets: snap.assets,
     opportunities,
+    setups,
   };
 }
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ...hub.getHealth(),
-    persistence: store.getMode(),
+    persistence: trackRecord.storageMode,
+    trackRecordTotals: trackRecord.getSummary().totals,
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
   });
+});
+
+app.get('/api/track-record', (_req, res) => {
+  res.json(trackRecord.getSummary());
 });
 
 app.post('/api/market-radar', async (_req, res) => {
@@ -95,6 +108,18 @@ app.post('/api/telegram/test', async (_req, res) => {
 app.get('/api/snapshot', (req, res) => {
   const wager = Math.max(1, Number(req.query.wager) || 100);
   res.json(buildFullPayload(wager));
+});
+
+app.get('/api/setups', (_req, res) => {
+  const payload = buildFullPayload(100);
+  res.json({
+    updatedAt: payload.ts,
+    setups: payload.setups,
+  });
+});
+
+app.get('/api/signals/catalog', (_req, res) => {
+  res.json({ signals: getSignalCatalog() });
 });
 
 app.post('/api/calculate', (req, res) => {
@@ -194,14 +219,22 @@ setInterval(() => {
   }
 }, 1500);
 
-// 24/7 server-side Telegram opportunity & exit monitor (runs every 10s)
+// 24/7 server-side Telegram monitor & Track Record evaluator (reuses common Phase 1 setups)
 setInterval(() => {
   const payload = buildFullPayload(100);
-  telegram.evaluateTick(payload.assets, payload.opportunities);
-}, 10000);
+  telegram.evaluateSetups(payload.setups, payload.assets);
+  trackRecord
+    .ingestSetups(payload.setups)
+    .then(() => trackRecord.evaluateOpenSetups(payload.assets))
+    .catch((err) => logStepFailure('TrackRecord', 'scheduled evaluation', err));
+}, 15000);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Moon Trade Desk] Server listening on port ${PORT}`);
+});
+
+trackRecord.init().catch((err) => {
+  logStepFailure('TrackRecord', 'init', err);
 });
 
 hub.start().catch((err) => {

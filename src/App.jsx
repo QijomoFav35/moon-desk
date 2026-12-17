@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BellOff, Send, X } from 'lucide-react';
+import { Bell, BellOff, Moon, Send, SlidersHorizontal, Sun, X } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import SharpFlowPanel from './components/SharpFlowPanel';
 import WhaleAndBook from './components/WhaleAndBook';
@@ -9,6 +9,10 @@ import MarketRadarPanel from './components/MarketRadarPanel';
 import NewsFeed from './components/NewsFeed';
 import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
 import ReceiptBanner from './components/ReceiptBanner';
+import TrackRecordPage from './components/TrackRecordPage';
+import HowItWorksPage from './components/HowItWorksPage';
+import OpportunityFeed from './components/OpportunityFeed';
+import OnboardingModal from './components/OnboardingModal';
 import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
 import {
   fireBrowserNotification,
@@ -19,9 +23,39 @@ import {
 const TICKER_ORDER = ['NVDA', 'TSLA', 'SOL', 'BTC', 'XAU/USD'];
 const JOURNAL_STORAGE_KEY = 'moon_trade_desk_paper_trades_v1';
 const SNAPSHOT_CACHE_KEY = 'moon_desk_snapshot_cache_v1';
+const PREFS_STORAGE_KEY = 'moon_desk_prefs_v1';
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
+const DEFAULT_PREFS = {
+  assets: ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD'],
+  riskPct: 1,
+  accountSize: 1000,
+  exchange: 'moon',
+  theme: 'dark',
+  proMode: false,
+  onboarded: false,
+};
+
+function getOneWordMood(fgVal) {
+  if (fgVal == null) return 'Neutral';
+  if (fgVal <= 25) return 'Fearful';
+  if (fgVal <= 44) return 'Cautious';
+  if (fgVal <= 56) return 'Neutral';
+  if (fgVal <= 74) return 'Optimistic';
+  return 'Greedy';
+}
+
 export default function App() {
+  const [route, setRoute] = useState(() => window.location.pathname || '/');
+  const [prefs, setPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem(PREFS_STORAGE_KEY);
+      return saved ? { ...DEFAULT_PREFS, ...JSON.parse(saved) } : DEFAULT_PREFS;
+    } catch {
+      return DEFAULT_PREFS;
+    }
+  });
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [snapshot, setSnapshot] = useState(() => {
     try {
       const cached = sessionStorage.getItem(SNAPSHOT_CACHE_KEY);
@@ -40,9 +74,9 @@ export default function App() {
   const [activeAlert, setActiveAlert] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const [tgStatus, setTgStatus] = useState(null);
+  const [showPrefsModal, setShowPrefsModal] = useState(false);
   const [nyClock, setNyClock] = useState('');
-  const lastAlertTsRef = useRef({});
-  const seenWhaleIdsRef = useRef(new Set());
+  const alertedSetupIdsRef = useRef(new Set());
 
   const [trades, setTrades] = useState(() => {
     try {
@@ -54,7 +88,31 @@ export default function App() {
   });
 
   useEffect(() => {
+    const onPop = () => setRoute(window.location.pathname || '/');
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigate = (to) => {
+    if (window.location.pathname !== to) {
+      window.history.pushState({}, '', to);
+    }
+    setRoute(to);
+    window.scrollTo(0, 0);
+  };
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', prefs.theme || 'dark');
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore
+    }
+  }, [prefs]);
+
+  useEffect(() => {
     const tick = () => {
+      setNowMs(Date.now());
       try {
         setNyClock(
           new Date().toLocaleTimeString('en-US', {
@@ -131,46 +189,26 @@ export default function App() {
     };
   }, []);
 
-  // High-conviction & whale alert watcher
+  // Browser alerts reusing the common Phase 1 setup object, filtered to user's followed coins
   useEffect(() => {
-    if (!alertsEnabled || !snapshot?.opportunities || !snapshot?.assets) return;
-    const now = Date.now();
+    if (!alertsEnabled || !Array.isArray(snapshot?.setups)) return;
+    const followed = new Set(prefs.assets || TICKER_ORDER);
 
-    for (const sym of TICKER_ORDER) {
-      const opp = snapshot.opportunities[sym];
-      const asset = snapshot.assets[sym];
-      if (!opp || !asset) continue;
+    for (const s of snapshot.setups) {
+      if (!followed.has(s.asset)) continue;
+      if (s.direction !== 'long' && s.direction !== 'short') continue;
+      if (s.confidence !== 'high') continue;
+      if (alertedSetupIdsRef.current.has(s.id)) continue;
 
-      // 1. Backtest-validated 4D strategy setup
-      if (opp.alertEligible) {
-        const key = `sig:${sym}:${opp.direction}`;
-        if (!lastAlertTsRef.current[key] || now - lastAlertTsRef.current[key] > ALERT_COOLDOWN_MS) {
-          lastAlertTsRef.current[key] = now;
-          const msg = `${sym} ${opp.direction} [${opp.strategyName}] @ ${fmtPrice(asset.price)}`;
-          playDeskChime('signal');
-          fireBrowserNotification(`Moon Desk: ${sym} ${opp.direction}`, msg);
-          setActiveAlert({ sym, msg, ts: now });
-          break;
-        }
-      }
-
-      // 2. Major fresh whale print
-      const latestWhale = asset.whales?.[0];
-      if (latestWhale && !seenWhaleIdsRef.current.has(latestWhale.id)) {
-        seenWhaleIdsRef.current.add(latestWhale.id);
-        const isMajor =
-          (sym === 'BTC' && latestWhale.usdValue >= 150000) ||
-          (sym === 'SOL' && latestWhale.usdValue >= 50000);
-        if (isMajor && now - latestWhale.ts < 60000) {
-          const msg = `${sym} ${latestWhale.side} whale print ${fmtCompactUsd(latestWhale.usdValue)} @ ${fmtPrice(latestWhale.price)}`;
-          playDeskChime('whale');
-          fireBrowserNotification(`Moon Desk Whale: ${sym}`, msg);
-          setActiveAlert({ sym, msg, ts: now });
-          break;
-        }
-      }
+      alertedSetupIdsRef.current.add(s.id);
+      const dirLabel = s.direction === 'long' ? 'Long' : 'Short';
+      const msg = `${s.asset} ${dirLabel} (High confidence) — Entry ${fmtPrice(s.entry)}, Stop ${fmtPrice(s.stop)}, Target ${fmtPrice(s.target)}`;
+      playDeskChime('signal');
+      fireBrowserNotification(`Moon Desk: ${s.asset} ${dirLabel}`, `${s.reason} (${msg})`);
+      setActiveAlert({ sym: s.asset, msg, ts: Date.now() });
+      break;
     }
-  }, [alertsEnabled, snapshot]);
+  }, [alertsEnabled, snapshot, prefs.assets]);
 
   // Auto-settle open paper trades on TP, SL, or Bust
   useEffect(() => {
@@ -277,11 +315,8 @@ export default function App() {
   const handleToggleAlerts = async () => {
     if (!alertsEnabled) {
       await requestAlertPermission();
-      // Seed seen whales so enabling doesn't fire historical prints
-      if (snapshot?.assets) {
-        for (const a of Object.values(snapshot.assets)) {
-          for (const w of a.whales || []) seenWhaleIdsRef.current.add(w.id);
-        }
+      if (Array.isArray(snapshot?.setups)) {
+        for (const s of snapshot.setups) alertedSetupIdsRef.current.add(s.id);
       }
       playDeskChime('signal');
       setAlertsEnabled(true);
@@ -337,16 +372,33 @@ export default function App() {
   };
 
   const fg = snapshot?.globalSentiment;
+  const moodWord = getOneWordMood(fg?.fearGreedValue);
+  const updatedSecAgo = snapshot?.ts
+    ? Math.max(0, Math.floor((nowMs - snapshot.ts) / 1000))
+    : null;
 
   return (
     <div className="desk-shell">
       <header className="desk-header">
         <div className="desk-brand">
-          <h1>Moon Desk</h1>
+          <button
+            type="button"
+            className="brand-link"
+            onClick={() => navigate('/')}
+          >
+            <h1>Moon Desk</h1>
+          </button>
+          <span className="mood-pill">
+            <span className={`pulse-dot ${wsConnected ? '' : 'offline'}`} />
+            {moodWord}
+          </span>
+          <span className="updated-ago mono">
+            {updatedSecAgo != null ? `updated ${updatedSecAgo}s ago` : 'connecting...'}
+          </span>
         </div>
         <div className="header-meta mono">
-          {nyClock && <span className="meta-item">NY {nyClock} ET</span>}
-          {snapshot?.benchmarks?.QQQ?.price != null && (
+          {prefs.proMode && nyClock && <span className="meta-item">NY {nyClock} ET</span>}
+          {prefs.proMode && snapshot?.benchmarks?.QQQ?.price != null && (
             <span className="meta-item">
               QQQ{' '}
               <strong
@@ -359,7 +411,7 @@ export default function App() {
               </strong>
             </span>
           )}
-          {snapshot?.benchmarks?.DXY?.price != null && (
+          {prefs.proMode && snapshot?.benchmarks?.DXY?.price != null && (
             <span className="meta-item">
               DXY{' '}
               <strong
@@ -372,23 +424,7 @@ export default function App() {
               </strong>
             </span>
           )}
-          {fg?.fearGreedValue != null && (
-            <span className="meta-item">
-              Fear &amp; Greed{' '}
-              <strong
-                className={
-                  fg.fearGreedValue >= 55
-                    ? 'text-bull'
-                    : fg.fearGreedValue <= 40
-                    ? 'text-bear'
-                    : 'text-amber'
-                }
-              >
-                {fg.fearGreedValue}
-              </strong>
-            </span>
-          )}
-          {snapshot?.telegram?.configured && (
+          {prefs.proMode && snapshot?.telegram?.configured && (
             <button
               type="button"
               className="btn-sm"
@@ -403,189 +439,277 @@ export default function App() {
             type="button"
             className={`btn-sm ${alertsEnabled ? 'alert-active' : ''}`}
             onClick={handleToggleAlerts}
-            title="Chime and notify on >=65% signals or major whale prints"
+            title="Notify on new high-confidence setups"
           >
             {alertsEnabled ? (
               <>
-                <Bell size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
-                Alerts On
+                <Bell size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                Alerts on
               </>
             ) : (
               <>
-                <BellOff size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
-                Alerts Off
+                <BellOff size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                Alerts
               </>
             )}
-          </button>
-          <span className="meta-item">
-            <span className={`pulse-dot ${wsConnected ? '' : 'offline'}`} />
-            {wsConnected
-              ? `${snapshot?.cryptoProvider === 'coinbase' ? 'Coinbase' : 'Binance'} + Yahoo`
-              : 'Reconnecting'}
-          </span>
-        </div>
-      </header>
-
-      <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
-
-      {activeAlert && (
-        <div className="alert-banner mono">
-          <button
-            type="button"
-            className="alert-link"
-            onClick={() => handleSelectSymbol(activeAlert.sym)}
-          >
-            ALERT: {activeAlert.msg}
           </button>
           <button
             type="button"
             className="btn-sm"
-            style={{ border: 'none', padding: 2 }}
-            onClick={() => setActiveAlert(null)}
+            onClick={() => setShowPrefsModal(true)}
+            title="Choose followed markets, risk %, and exchange"
           >
-            <X size={13} />
+            <SlidersHorizontal size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+            Prefs
+          </button>
+          <button
+            type="button"
+            className={`btn-sm ${prefs.proMode ? 'alert-active' : ''}`}
+            onClick={() => setPrefs((p) => ({ ...p, proMode: !p.proMode }))}
+          >
+            {prefs.proMode ? 'Simple view' : 'Pro mode'}
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() =>
+              setPrefs((p) => ({ ...p, theme: p.theme === 'dark' ? 'light' : 'dark' }))
+            }
+            aria-label="Toggle light or dark mode"
+          >
+            {prefs.theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
           </button>
         </div>
-      )}
+      </header>
 
-      {topOpportunity && (
-        <div className="top-opp-bar mono">
-          <div className="top-opp-left">
-            <span className="text-muted">TOP SETUP</span>
-            <span
-              className={`badge ${
-                topOpportunity.opp.direction === 'UP' ? 'badge-bull' : 'badge-bear'
-              }`}
-            >
-              {topOpportunity.sym} {topOpportunity.opp.direction}{' '}
-              {topOpportunity.opp.confidence}%
-            </span>
-            <span>
-              Entry {fmtPrice(topOpportunity.asset.price)} / {topOpportunity.opp.setup?.leverage}x
-              / Exit {fmtPrice(topOpportunity.opp.setup?.autoProfitPrice)} / Stop{' '}
-              {fmtPrice(topOpportunity.opp.setup?.autoLossPrice)}
-            </span>
-          </div>
-          {selectedSymbol !== topOpportunity.sym && (
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => handleSelectSymbol(topOpportunity.sym)}
-            >
-              Open {topOpportunity.sym}
-            </button>
+      {route === '/track-record' ? (
+        <TrackRecordPage onBack={() => navigate('/')} />
+      ) : route === '/how-it-works' ? (
+        <HowItWorksPage
+          onBack={() => navigate('/')}
+          onOpenTrackRecord={() => navigate('/track-record')}
+        />
+      ) : !prefs.proMode ? (
+        <>
+          <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
+          <OpportunityFeed
+            setups={snapshot?.setups || []}
+            assets={snapshot?.assets}
+            opportunities={snapshot?.opportunities}
+            prefs={prefs}
+            nowMs={nowMs}
+            loading={!snapshot}
+            stale={Boolean(snapshot?.stale)}
+            onEditPrefs={() => setShowPrefsModal(true)}
+            onOpenPro={(sym) => {
+              handleSelectSymbol(sym);
+              setPrefs((p) => ({ ...p, proMode: true }));
+            }}
+          />
+        </>
+      ) : (
+        <>
+          <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
+
+          {activeAlert && (
+            <div className="alert-banner mono">
+              <button
+                type="button"
+                className="alert-link"
+                onClick={() => handleSelectSymbol(activeAlert.sym)}
+              >
+                ALERT: {activeAlert.msg}
+              </button>
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ border: 'none', padding: 2 }}
+                onClick={() => setActiveAlert(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
           )}
-        </div>
-      )}
 
-      <section className="ticker-strip">
-        {TICKER_ORDER.map((sym) => {
-          const a = snapshot?.assets?.[sym];
-          const opp = snapshot?.opportunities?.[sym];
-          const isActive = sym === selectedSymbol;
-          const eligible = Boolean(opp?.alertEligible);
-          const dir = eligible ? opp.direction : 'FLAT';
-          const overnight = opp?.overnightSharpLean;
-          return (
-            <button
-              type="button"
-              key={sym}
-              className={`ticker-tile ${isActive ? 'active' : ''}`}
-              onClick={() => handleSelectSymbol(sym)}
-            >
-              <div className="ticker-top">
-                <span className="ticker-symbol">{sym}</span>
+          {topOpportunity && (
+            <div className="top-opp-bar mono">
+              <div className="top-opp-left">
+                <span className="text-muted">TOP SETUP</span>
                 <span
                   className={`badge ${
-                    dir === 'UP'
-                      ? 'badge-bull'
-                      : dir === 'DOWN'
-                      ? 'badge-bear'
-                      : overnight
-                      ? 'badge-amber'
-                      : 'badge-neutral'
+                    topOpportunity.opp.direction === 'UP' ? 'badge-bull' : 'badge-bear'
                   }`}
                 >
-                  {dir === 'UP'
-                    ? `LONG ${opp.confidence}%`
-                    : dir === 'DOWN'
-                    ? `SHORT ${opp.confidence}%`
-                    : overnight
-                    ? `SHARPS ${overnight.side}`
-                    : 'FLAT'}
+                  {topOpportunity.sym} {topOpportunity.opp.direction}{' '}
+                  {topOpportunity.opp.confidence}%
+                </span>
+                <span>
+                  Entry {fmtPrice(topOpportunity.asset.price)} / {topOpportunity.opp.setup?.leverage}x
+                  / Exit {fmtPrice(topOpportunity.opp.setup?.autoProfitPrice)} / Stop{' '}
+                  {fmtPrice(topOpportunity.opp.setup?.autoLossPrice)}
                 </span>
               </div>
-              <div className="ticker-price-row mono">
-                <span className="ticker-price">{fmtPrice(a?.price)}</span>
-                <span
-                  className={`ticker-change ${
-                    (a?.changePct ?? 0) >= 0 ? 'text-bull' : 'text-bear'
-                  }`}
+              {selectedSymbol !== topOpportunity.sym && (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => handleSelectSymbol(topOpportunity.sym)}
                 >
-                  {(a?.changePct ?? 0) >= 0 ? '+' : ''}
-                  {(a?.changePct ?? 0).toFixed(2)}%
-                </span>
-              </div>
-              <div className="ticker-bottom">
-                <span>{a?.assetClass || '—'}</span>
-                <span>{a?.marketState || 'Loading'}</span>
-              </div>
-            </button>
-          );
-        })}
-      </section>
+                  Open {topOpportunity.sym}
+                </button>
+              )}
+            </div>
+          )}
 
-      {currentAsset ? (
-        <main className="desk-grid">
-          <div className="left-col">
-            <PriceChart
-              asset={currentAsset}
-              opportunity={currentOpp}
-              customSetup={activeSetup}
-            />
-            <SharpFlowPanel asset={currentAsset} opportunity={currentOpp} />
-            <WhaleAndBook asset={currentAsset} opportunity={currentOpp} />
-            <NewsFeed asset={currentAsset} />
-          </div>
-          <div className="right-col">
-            <SetupPanel
-              asset={currentAsset}
-              opportunity={currentOpp}
-              wager={wager}
-              setWager={setWager}
-              leverageOverride={leverageOverride}
-              setLeverageOverride={setLeverageOverride}
-              targetOverride={targetOverride}
-              setTargetOverride={setTargetOverride}
-              stopOverride={stopOverride}
-              setStopOverride={setStopOverride}
-              activeSetup={activeSetup}
-              onLogPaperTrade={handleLogPaperTrade}
-            />
-            <DeskBriefPanel
-              asset={currentAsset}
-              briefEngines={snapshot?.briefEngines}
-              wager={wager}
-              leverage={leverageOverride ?? currentOpp?.setup?.leverage ?? 15}
-            />
-          </div>
-        </main>
-      ) : (
-        <div className="section-block empty-state">Connecting to live streams...</div>
+          <section className="ticker-strip">
+            {TICKER_ORDER.map((sym) => {
+              const a = snapshot?.assets?.[sym];
+              const opp = snapshot?.opportunities?.[sym];
+              const isActive = sym === selectedSymbol;
+              const eligible = Boolean(opp?.alertEligible);
+              const dir = eligible ? opp.direction : 'FLAT';
+              const overnight = opp?.overnightSharpLean;
+              return (
+                <button
+                  type="button"
+                  key={sym}
+                  className={`ticker-tile ${isActive ? 'active' : ''}`}
+                  onClick={() => handleSelectSymbol(sym)}
+                >
+                  <div className="ticker-top">
+                    <span className="ticker-symbol">{sym}</span>
+                    <span
+                      className={`badge ${
+                        dir === 'UP'
+                          ? 'badge-bull'
+                          : dir === 'DOWN'
+                          ? 'badge-bear'
+                          : overnight
+                          ? 'badge-amber'
+                          : 'badge-neutral'
+                      }`}
+                    >
+                      {dir === 'UP'
+                        ? `LONG ${opp.confidence}%`
+                        : dir === 'DOWN'
+                        ? `SHORT ${opp.confidence}%`
+                        : overnight
+                        ? `SHARPS ${overnight.side}`
+                        : 'FLAT'}
+                    </span>
+                  </div>
+                  <div className="ticker-price-row mono">
+                    <span className="ticker-price">{fmtPrice(a?.price)}</span>
+                    <span
+                      className={`ticker-change ${
+                        (a?.changePct ?? 0) >= 0 ? 'text-bull' : 'text-bear'
+                      }`}
+                    >
+                      {(a?.changePct ?? 0) >= 0 ? '+' : ''}
+                      {(a?.changePct ?? 0).toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="ticker-bottom">
+                    <span>{a?.assetClass || '—'}</span>
+                    <span>{a?.marketState || 'Loading'}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </section>
+
+          {currentAsset ? (
+            <main className="desk-grid">
+              <div className="left-col">
+                <PriceChart
+                  asset={currentAsset}
+                  opportunity={currentOpp}
+                  customSetup={activeSetup}
+                />
+                <SharpFlowPanel asset={currentAsset} opportunity={currentOpp} />
+                <WhaleAndBook asset={currentAsset} opportunity={currentOpp} />
+                <NewsFeed asset={currentAsset} />
+              </div>
+              <div className="right-col">
+                <SetupPanel
+                  asset={currentAsset}
+                  opportunity={currentOpp}
+                  wager={wager}
+                  setWager={setWager}
+                  leverageOverride={leverageOverride}
+                  setLeverageOverride={setLeverageOverride}
+                  targetOverride={targetOverride}
+                  setTargetOverride={setTargetOverride}
+                  stopOverride={stopOverride}
+                  setStopOverride={setStopOverride}
+                  activeSetup={activeSetup}
+                  onLogPaperTrade={handleLogPaperTrade}
+                />
+                <DeskBriefPanel
+                  asset={currentAsset}
+                  briefEngines={snapshot?.briefEngines}
+                  wager={wager}
+                  leverage={leverageOverride ?? currentOpp?.setup?.leverage ?? 15}
+                />
+              </div>
+            </main>
+          ) : (
+            <div className="section-block empty-state">Connecting to live streams...</div>
+          )}
+
+          <MarketRadarPanel
+            marketRadar={snapshot?.marketRadar}
+            briefEngines={snapshot?.briefEngines}
+            onSelectSymbol={handleSelectSymbol}
+          />
+
+          <PaperJournal
+            trades={trades}
+            assets={snapshot?.assets}
+            onCloseTrade={handleCloseTrade}
+            onClearTrades={() => setTrades([])}
+          />
+        </>
       )}
 
-      <MarketRadarPanel
-        marketRadar={snapshot?.marketRadar}
-        briefEngines={snapshot?.briefEngines}
-        onSelectSymbol={handleSelectSymbol}
-      />
+      {(!prefs.onboarded || showPrefsModal) && route === '/' && (
+        <OnboardingModal
+          prefs={prefs}
+          isFirstVisit={!prefs.onboarded}
+          onClose={() => setShowPrefsModal(false)}
+          onSave={(next) => {
+            setPrefs((p) => ({ ...p, ...next }));
+            setShowPrefsModal(false);
+            setReceipt({
+              title: 'Preferences Saved',
+              summary: `Following ${next.assets.join(', ')}`,
+              detail: `${next.riskPct}% risk on $${Number(next.accountSize).toLocaleString()} · ${next.exchange}`,
+            });
+          }}
+        />
+      )}
 
-      <PaperJournal
-        trades={trades}
-        assets={snapshot?.assets}
-        onCloseTrade={handleCloseTrade}
-        onClearTrades={() => setTrades([])}
-      />
+      <footer className="desk-footer">
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="footer-link"
+            onClick={() => navigate('/track-record')}
+          >
+            Track record
+          </button>
+          <button
+            type="button"
+            className="footer-link"
+            onClick={() => navigate('/how-it-works')}
+          >
+            How it works
+          </button>
+        </div>
+        <span className="text-muted">
+          Not financial advice. Setups can and do lose money.
+        </span>
+      </footer>
     </div>
   );
 }

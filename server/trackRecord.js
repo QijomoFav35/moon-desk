@@ -1,0 +1,243 @@
+import { logStepFailure } from './safeError.js';
+
+const STORAGE_KEY = 'moon_desk_track_record_v1';
+const MAX_RECORDS = 500;
+
+export class TrackRecordService {
+  constructor(store) {
+    this.store = store;
+    this.records = [];
+    this.pgPool = null;
+    this.storageMode = store ? store.getMode() : 'memory';
+  }
+
+  async init() {
+    // Optional Postgres support when DATABASE_URL is configured (e.g., Render Postgres / Neon / Supabase)
+    if (process.env.DATABASE_URL) {
+      try {
+        const { default: pg } = await import('pg');
+        this.pgPool = new pg.Pool({
+          connectionString: process.env.DATABASE_URL,
+          ssl: process.env.DATABASE_URL.includes('localhost')
+            ? false
+            : { rejectUnauthorized: false },
+        });
+        await this.pgPool.query(`
+          CREATE TABLE IF NOT EXISTS setups_track_record (
+            id TEXT PRIMARY KEY,
+            asset TEXT NOT NULL,
+            direction TEXT NOT NULL,
+            confidence TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            entry DOUBLE PRECISION NOT NULL,
+            stop DOUBLE PRECISION NOT NULL,
+            target DOUBLE PRECISION NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            resolved_at TIMESTAMPTZ,
+            exit_price DOUBLE PRECISION,
+            return_pct DOUBLE PRECISION
+          )
+        `);
+        const res = await this.pgPool.query(
+          `SELECT * FROM setups_track_record ORDER BY created_at DESC LIMIT $1`,
+          [MAX_RECORDS]
+        );
+        this.records = res.rows.map((r) => ({
+          id: r.id,
+          asset: r.asset,
+          direction: r.direction,
+          confidence: r.confidence,
+          reason: r.reason,
+          entry: Number(r.entry),
+          stop: Number(r.stop),
+          target: Number(r.target),
+          expiresAt: new Date(r.expires_at).toISOString(),
+          createdAt: new Date(r.created_at).toISOString(),
+          status: r.status,
+          resolvedAt: r.resolved_at ? new Date(r.resolved_at).toISOString() : null,
+          exitPrice: r.exit_price != null ? Number(r.exit_price) : null,
+          returnPct: r.return_pct != null ? Number(r.return_pct) : null,
+        }));
+        this.storageMode = 'postgres';
+        console.log(`[TrackRecord] Loaded ${this.records.length} setups from Postgres`);
+        return;
+      } catch (err) {
+        logStepFailure('TrackRecord', 'postgres init (falling back to StateStore)', err);
+        this.pgPool = null;
+      }
+    }
+
+    if (this.store) {
+      const saved = await this.store.load(STORAGE_KEY);
+      if (Array.isArray(saved)) {
+        this.records = saved.slice(0, MAX_RECORDS);
+      }
+      this.storageMode = this.store.getMode();
+    }
+  }
+
+  async _persistRecord(rec) {
+    if (this.pgPool) {
+      try {
+        await this.pgPool.query(
+          `INSERT INTO setups_track_record
+            (id, asset, direction, confidence, reason, entry, stop, target, expires_at, created_at, status, resolved_at, exit_price, return_pct)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           ON CONFLICT (id) DO UPDATE SET
+             status = EXCLUDED.status,
+             resolved_at = EXCLUDED.resolved_at,
+             exit_price = EXCLUDED.exit_price,
+             return_pct = EXCLUDED.return_pct`,
+          [
+            rec.id,
+            rec.asset,
+            rec.direction,
+            rec.confidence,
+            rec.reason,
+            rec.entry,
+            rec.stop,
+            rec.target,
+            rec.expiresAt,
+            rec.createdAt,
+            rec.status,
+            rec.resolvedAt,
+            rec.exitPrice,
+            rec.returnPct,
+          ]
+        );
+        return;
+      } catch (err) {
+        logStepFailure('TrackRecord', 'postgres upsert', err);
+      }
+    }
+
+    if (this.store) {
+      await this.store.save(STORAGE_KEY, this.records.slice(0, MAX_RECORDS));
+    }
+  }
+
+  /**
+   * Records newly published directional setups (deduplicating active open setups per asset).
+   * Avoid warnings are not recorded as trade outcomes.
+   */
+  async ingestSetups(setups) {
+    if (!Array.isArray(setups)) return;
+    let changed = false;
+
+    for (const s of setups) {
+      if (!s || (s.direction !== 'long' && s.direction !== 'short')) continue;
+      if (s.entry == null || s.stop == null || s.target == null || !s.expiresAt) continue;
+
+      // Skip if this exact ID already exists OR if there's already an open setup for this asset
+      const alreadyExists = this.records.some(
+        (r) => r.id === s.id || (r.asset === s.asset && r.status === 'open')
+      );
+      if (alreadyExists) continue;
+
+      const rec = {
+        id: s.id,
+        asset: s.asset,
+        direction: s.direction,
+        confidence: s.confidence,
+        reason: s.reason,
+        entry: s.entry,
+        stop: s.stop,
+        target: s.target,
+        expiresAt: s.expiresAt,
+        createdAt: s.createdAt || new Date().toISOString(),
+        status: 'open',
+        resolvedAt: null,
+        exitPrice: null,
+        returnPct: null,
+      };
+
+      this.records.unshift(rec);
+      if (this.records.length > MAX_RECORDS) this.records.length = MAX_RECORDS;
+      await this._persistRecord(rec);
+      changed = true;
+    }
+
+    return changed;
+  }
+
+  /**
+   * Checks all open setups against live market prices and marks each as:
+   * hit_target | stopped_out | expired
+   */
+  async evaluateOpenSetups(assets) {
+    const now = Date.now();
+    let updated = 0;
+
+    for (const rec of this.records) {
+      if (rec.status !== 'open') continue;
+      const livePrice = assets?.[rec.asset]?.price;
+      const isExpired = now >= Date.parse(rec.expiresAt);
+
+      let newStatus = null;
+      let exitPrice = null;
+
+      if (livePrice && livePrice > 0) {
+        if (rec.direction === 'long') {
+          if (livePrice <= rec.stop) {
+            newStatus = 'stopped_out';
+            exitPrice = rec.stop;
+          } else if (livePrice >= rec.target) {
+            newStatus = 'hit_target';
+            exitPrice = rec.target;
+          }
+        } else if (rec.direction === 'short') {
+          if (livePrice >= rec.stop) {
+            newStatus = 'stopped_out';
+            exitPrice = rec.stop;
+          } else if (livePrice <= rec.target) {
+            newStatus = 'hit_target';
+            exitPrice = rec.target;
+          }
+        }
+      }
+
+      if (!newStatus && isExpired) {
+        newStatus = 'expired';
+        exitPrice = livePrice && livePrice > 0 ? Number(livePrice.toFixed(2)) : rec.entry;
+      }
+
+      if (newStatus) {
+        const rawRet = ((exitPrice - rec.entry) / rec.entry) * 100;
+        const signedRet = rec.direction === 'long' ? rawRet : -rawRet;
+        rec.status = newStatus;
+        rec.resolvedAt = new Date(now).toISOString();
+        rec.exitPrice = exitPrice;
+        rec.returnPct = Number(signedRet.toFixed(2));
+        await this._persistRecord(rec);
+        updated += 1;
+      }
+    }
+
+    return updated;
+  }
+
+  getSummary() {
+    const total = this.records.length;
+    const open = this.records.filter((r) => r.status === 'open').length;
+    const wins = this.records.filter((r) => r.status === 'hit_target').length;
+    const losses = this.records.filter((r) => r.status === 'stopped_out').length;
+    const expired = this.records.filter((r) => r.status === 'expired').length;
+    const decided = wins + losses;
+    const winRate = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : null;
+
+    return {
+      storageMode: this.storageMode,
+      totals: {
+        total,
+        open,
+        wins,
+        losses,
+        expired,
+        winRate,
+      },
+      setups: this.records,
+    };
+  }
+}

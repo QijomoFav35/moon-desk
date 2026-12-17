@@ -56,6 +56,7 @@ export class MarketFeedHub {
     this.reconnectTimer = null;
     this.intervals = [];
     this.startedAt = Date.now();
+    this.rateLimitBackoff = {};
     this.hl = new HyperliquidTracker(store);
   }
 
@@ -441,11 +442,40 @@ export class MarketFeedHub {
     ]);
   }
 
+  async _fetchWithBackoff(sourceKey, url, options = {}) {
+    const state = this.rateLimitBackoff[sourceKey] || { until: 0, delayMs: 15000, limited: false };
+    const now = Date.now();
+    if (now < state.until) {
+      return null;
+    }
+
+    const res = await fetch(url, options);
+    if (res.status === 429 || res.status === 503) {
+      const retryAfterSec = parseInt(res.headers.get('retry-after') || '0', 10);
+      const nextDelay = retryAfterSec > 0 ? retryAfterSec * 1000 : Math.min(state.delayMs * 2, 120000);
+      this.rateLimitBackoff[sourceKey] = {
+        until: now + nextDelay,
+        delayMs: nextDelay,
+        limited: true,
+        lastStatus: res.status,
+      };
+      logStepFailure('FeedHub', `${sourceKey} rate-limited (HTTP ${res.status}, backoff ${Math.round(nextDelay / 1000)}s)`, new Error(`HTTP ${res.status}`));
+      return null;
+    }
+
+    if (res.ok && state.limited) {
+      this.rateLimitBackoff[sourceKey] = { until: 0, delayMs: 15000, limited: false };
+    }
+    return res;
+  }
+
   async _fetchBinanceKlines(binanceSymbol, targetSymbol) {
     try {
-      const res = await fetch(
+      const res = await this._fetchWithBackoff(
+        `binance:${targetSymbol}`,
         `${BINANCE_REST}/api/v3/klines?symbol=${binanceSymbol}&interval=5m&limit=65`
       );
+      if (!res) return;
       if (res.status === 451) {
         this.cryptoProvider = 'coinbase';
         return;
@@ -579,10 +609,10 @@ export class MarketFeedHub {
   async fetchYahooAsset(yahooTicker, targetSymbol) {
     try {
       const url = `${YAHOO_CHART}/${encodeURIComponent(yahooTicker)}?interval=5m&range=1d&includePrePost=true`;
-      const res = await fetch(url, {
+      const res = await this._fetchWithBackoff(`yahoo:${targetSymbol}`, url, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
       });
-      if (!res.ok) return;
+      if (!res || !res.ok) return;
       const json = await res.json();
       const result = json?.chart?.result?.[0];
       if (!result) return;
@@ -953,15 +983,29 @@ export class MarketFeedHub {
   }
 
   getSnapshot() {
+    const now = Date.now();
     const assetsWithHl = {};
+    let anyStale = false;
+
     for (const [sym, a] of Object.entries(this.assets)) {
+      const ageMs = a.lastUpdate ? now - a.lastUpdate : null;
+      const isStale = ageMs != null && ageMs > 90 * 1000;
+      if (isStale) anyStale = true;
       assetsWithHl[sym] = {
         ...a,
+        stale: isStale,
         hyperliquid: this.hl.getForSymbol(sym),
       };
     }
+
+    const rateLimitedSources = Object.entries(this.rateLimitBackoff)
+      .filter(([, st]) => st.limited && now < st.until)
+      .map(([k]) => k);
+
     return {
-      ts: Date.now(),
+      ts: now,
+      stale: anyStale || rateLimitedSources.length > 0,
+      rateLimitedSources,
       cryptoProvider: this.cryptoProvider,
       globalSentiment: this.globalSentiment,
       benchmarks: this.benchmarks,

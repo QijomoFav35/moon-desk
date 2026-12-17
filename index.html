@@ -1,18 +1,76 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Moon Trade Desk — Live Sentiment, Whale Flow & Setup Engine</title>
+    <title>Moon Desk — Clear Market Setups &amp; Live Positioning</title>
+    <meta
+      name="description"
+      content="See in 5 seconds whether there is a high-confidence trade setup worth taking right now — with plain-English reasons, stops, targets, and a public track record."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Moon Desk" />
+    <meta property="og:title" content="Moon Desk — Clear Market Setups &amp; Live Positioning" />
+    <meta
+      property="og:description"
+      content="Live market mood, big-wallet positioning, and plain-English trade setups with stops, expiries, and a public track record."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="Moon Desk — Clear Market Setups &amp; Live Positioning" />
+    <meta
+      name="twitter:description"
+      content="See in 5 seconds whether there is a setup worth taking right now, with stops, expiries, and a public track record."
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <style>
+      body {
+        margin: 0;
+        background: #090a0c;
+        color: #f0f2f5;
+        font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      .boot-shell {
+        max-width: 780px;
+        margin: 0 auto;
+        padding: 40px 20px;
+      }
+      .boot-shell h1 {
+        font-size: 20px;
+        margin: 0 0 8px;
+      }
+      .boot-shell p {
+        color: #8a92a0;
+        font-size: 14px;
+        margin: 0 0 18px;
+        line-height: 1.5;
+      }
+      .boot-status {
+        display: inline-block;
+        padding: 8px 12px;
+        border: 1px solid #20242c;
+        background: #101216;
+        border-radius: 6px;
+        font-size: 13px;
+        color: #8a92a0;
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-shell">
+        <h1>Moon Desk</h1>
+        <p>
+          Live market mood, big-wallet positioning, and clear trade setups with stops,
+          expiries, and a public track record.
+        </p>
+        <div class="boot-status">Loading live market data...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

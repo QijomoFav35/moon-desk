@@ -57,6 +57,83 @@ export class TelegramWatcher {
     return this.sendMessage(text);
   }
 
+  /**
+   * Reuses the standardized Phase 1 Setup object for 24/7 Telegram alerts:
+   * { id, asset, direction, confidence, reason, entry, stop, target, expiresAt, signalsUsed, createdAt }
+   */
+  async evaluateSetups(setups, assets) {
+    if (!this.isConfigured()) return;
+    const now = Date.now();
+
+    // 1. Check active tracked setups for target hit, stop hit, or expiry
+    for (const [sym, active] of this.activeSignals.entries()) {
+      const price = assets?.[sym]?.price;
+      const isExpired = now >= Date.parse(active.expiresAt);
+      const isLong = active.direction === 'long';
+
+      if (price && price > 0) {
+        if ((isLong && price >= active.target) || (!isLong && price <= active.target)) {
+          this.activeSignals.delete(sym);
+          this._safeSend(
+            [
+              `<b>TARGET HIT: ${sym} ${active.direction.toUpperCase()}</b>`,
+              `Price reached <b>${fmtP(price)}</b> (target ${fmtP(active.target)})`,
+              `Entry was ${fmtP(active.entry)}`,
+            ].join('\n')
+          );
+          continue;
+        }
+        if ((isLong && price <= active.stop) || (!isLong && price >= active.stop)) {
+          this.activeSignals.delete(sym);
+          this._safeSend(
+            [
+              `<b>STOPPED OUT: ${sym} ${active.direction.toUpperCase()}</b>`,
+              `Price hit stop <b>${fmtP(price)}</b> (stop ${fmtP(active.stop)})`,
+              `Entry was ${fmtP(active.entry)}`,
+            ].join('\n')
+          );
+          continue;
+        }
+      }
+
+      if (isExpired) {
+        this.activeSignals.delete(sym);
+        this._safeSend(
+          [
+            `<b>EXPIRED: ${sym} ${active.direction.toUpperCase()}</b>`,
+            `Setup reached its expiry window (current price ${fmtP(price)}).`,
+          ].join('\n')
+        );
+      }
+    }
+
+    // 2. Alert on new high-confidence directional setups
+    for (const s of setups || []) {
+      if (!s || (s.direction !== 'long' && s.direction !== 'short')) continue;
+      if (s.confidence !== 'high') continue;
+      if (this.activeSignals.has(s.asset)) continue;
+
+      const lastTs = this.lastAlertTs.get(s.asset) || 0;
+      if (now - lastTs < SIGNAL_COOLDOWN_MS) continue;
+
+      this.lastAlertTs.set(s.asset, now);
+      this.activeSignals.set(s.asset, s);
+
+      const dirLabel = s.direction === 'long' ? 'LONG' : 'SHORT';
+      const minsLeft = Math.max(1, Math.round((Date.parse(s.expiresAt) - now) / 60000));
+
+      this._safeSend(
+        [
+          `<b>${s.asset} — ${dirLabel} (High confidence)</b>`,
+          s.reason,
+          `Entry: <b>${fmtP(s.entry)}</b>`,
+          `Stop: <b>${fmtP(s.stop)}</b>  |  Target: <b>${fmtP(s.target)}</b>`,
+          `Expires in ~${minsLeft}m`,
+        ].join('\n')
+      );
+    }
+  }
+
   async evaluateTick(assets, opportunities) {
     if (!this.isConfigured()) return;
     const now = Date.now();
