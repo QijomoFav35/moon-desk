@@ -12,6 +12,23 @@ const WHALE_THRESHOLDS = {
   'XAU/USD': 12000,
 };
 
+const NEWS_KEYWORDS = {
+  NVDA: /nvidia|nvda|gpu|semiconductor|chip|blackwell|rubin/i,
+  TSLA: /tesla|tsla|musk|cybertruck|robotaxi|ev\b/i,
+  'XAU/USD': /gold|xau|bullion|precious|fed|inflation|treasury|metal/i,
+  BTC: /bitcoin|btc|crypto|etf|satoshi/i,
+  SOL: /solana|sol\b|crypto|defi/i,
+};
+
+function calcMedian(nums) {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
 export class MarketFeedHub {
   constructor() {
     this.assets = {
@@ -43,6 +60,8 @@ export class MarketFeedHub {
       changePct: 0,
       high24h: null,
       low24h: null,
+      sessionOpen: null,
+      rvol: null,
       volume24h: null,
       marketState: assetClass === 'Crypto' ? '24/7 LIVE' : 'LOADING',
       fundingRate: null,
@@ -532,6 +551,7 @@ export class MarketFeedHub {
         prevClose > 0 ? Number((((livePrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
       asset.high24h = meta.regularMarketDayHigh ?? null;
       asset.low24h = meta.regularMarketDayLow ?? null;
+      asset.sessionOpen = candles.length ? candles[0].open : prevClose;
       asset.volume24h = meta.regularMarketVolume ?? null;
 
       if (targetSymbol === 'XAU/USD') {
@@ -551,13 +571,23 @@ export class MarketFeedHub {
       }
 
       if (candles.length >= 12) {
-        const recent = candles.slice(-18);
-        const avgVol = recent.reduce((s, c) => s + (c.volume || 0), 0) / recent.length;
+        const dayVol = meta.regularMarketVolume || 0;
+        const recent = candles.slice(-24);
+        // Filter out Yahoo's occasional corrupted cumulative-volume spikes (>18% of full-day volume in one 5m bar)
+        const cleanBars = recent.filter(
+          (c) => c.volume > 0 && (dayVol <= 0 || c.volume < dayVol * 0.18)
+        );
+        const medianVol = calcMedian(cleanBars.map((c) => c.volume));
+        const latestBar = cleanBars[cleanBars.length - 1];
+        asset.rvol =
+          medianVol > 0 && latestBar
+            ? Number((latestBar.volume / medianVol).toFixed(2))
+            : null;
 
-        for (const bar of recent.slice(-8)) {
-          if (avgVol > 0 && bar.volume >= avgVol * 1.85) {
+        for (const bar of cleanBars.slice(-8)) {
+          if (medianVol > 0 && bar.volume >= medianVol * 2.0 && bar.volume <= medianVol * 15) {
             const side = bar.close >= bar.open ? 'BUY' : 'SELL';
-            const rvol = Number((bar.volume / avgVol).toFixed(1));
+            const rvol = Number((bar.volume / medianVol).toFixed(1));
             const usdValue = Math.round(bar.volume * bar.close);
             this._pushWhale(asset, {
               id: `${targetSymbol}-bar-${bar.ts}`,
@@ -566,7 +596,7 @@ export class MarketFeedHub {
               price: bar.close,
               qty: bar.volume,
               usdValue,
-              tag: `Volume Sweep (${rvol}x avg)`,
+              tag: `Sweep ${rvol}x`,
               ts: bar.ts,
             });
           }
@@ -575,7 +605,7 @@ export class MarketFeedHub {
         if (asset.assetClass === 'Stock') {
           let upVol = 0;
           let downVol = 0;
-          for (const bar of recent.slice(-10)) {
+          for (const bar of cleanBars.slice(-10)) {
             if (bar.close >= bar.open) upVol += bar.volume * bar.close;
             else downVol += bar.volume * bar.close;
           }
@@ -586,7 +616,7 @@ export class MarketFeedHub {
             bidTotalUsd: Math.round(upVol),
             askTotalUsd: Math.round(downVol),
             imbalance: tot > 0 ? (upVol - downVol) / tot : 0,
-            source: '10-Bar Buy/Sell Volume Delta',
+            source: '10-Bar Buy/Sell Flow',
           };
         }
       }
@@ -655,17 +685,20 @@ export class MarketFeedHub {
 
   async _fetchYahooNews(targetSymbol, query) {
     try {
-      const url = `${YAHOO_SEARCH}?q=${encodeURIComponent(query)}&quotesCount=0&newsCount=5`;
+      const url = `${YAHOO_SEARCH}?q=${encodeURIComponent(query)}&quotesCount=0&newsCount=12`;
       const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
       if (!res.ok) return;
       const json = await res.json();
-      const items = (json?.news || []).slice(0, 5).map((n) => ({
+      const kw = NEWS_KEYWORDS[targetSymbol];
+      const raw = (json?.news || []).map((n) => ({
         id: n.uuid || n.link,
         title: n.title,
         publisher: n.publisher || 'Market Wire',
         link: n.link,
         ts: n.providerPublishTime ? n.providerPublishTime * 1000 : Date.now(),
       }));
+      const matched = kw ? raw.filter((n) => kw.test(n.title)) : raw;
+      const items = (matched.length >= 2 ? matched : raw).slice(0, 5);
       if (items.length > 0) {
         this.assets[targetSymbol].news = items;
       }

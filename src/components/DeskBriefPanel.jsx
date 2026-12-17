@@ -1,20 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import {
-  AlertTriangle,
-  FileSearch,
-  KeyRound,
-  RefreshCw,
-  ShieldCheck,
-  Zap,
-} from 'lucide-react';
+import { AlertTriangle, FileText, KeyRound, RefreshCw, Zap } from 'lucide-react';
 import { fmtTime } from '../utils/format';
 
-export default function DeskBriefPanel({
-  asset,
-  briefEngines,
-  wager,
-  leverage,
-}) {
+export default function DeskBriefPanel({ asset, briefEngines, wager, leverage }) {
   const [engine, setEngine] = useState('auto');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
@@ -25,9 +13,7 @@ export default function DeskBriefPanel({
     setError(null);
   }, [asset?.symbol]);
 
-  const hasPrimary = Boolean(briefEngines?.primary);
-  const hasSecondary = Boolean(briefEngines?.secondary);
-  const anyConfigured = hasPrimary || hasSecondary;
+  const anyConfigured = Boolean(briefEngines?.primary || briefEngines?.secondary);
 
   const runBrief = async (forceRefresh = false) => {
     if (!asset?.symbol) return;
@@ -67,12 +53,12 @@ export default function DeskBriefPanel({
       : 'badge-amber';
 
   return (
-    <div className="panel">
-      <div className="panel-header">
-        <div className="panel-title">
-          <FileSearch size={15} className="text-blue" /> Desk Brief
+    <div className="section-block">
+      <div className="section-head">
+        <div className="section-title">
+          <FileText size={14} /> Desk Brief
         </div>
-        <div className="provider-pills">
+        <div className="tf-group">
           {[
             ['auto', 'Auto'],
             ['primary', 'Primary'],
@@ -81,7 +67,7 @@ export default function DeskBriefPanel({
             <button
               key={key}
               type="button"
-              className={`pill-btn ${engine === key ? 'active' : ''}`}
+              className={`tf-btn ${engine === key ? 'active' : ''}`}
               onClick={() => setEngine(key)}
             >
               {label}
@@ -90,53 +76,37 @@ export default function DeskBriefPanel({
         </div>
       </div>
 
-      <div className="brief-key-status">
-        <span className={`badge ${hasPrimary ? 'badge-bull' : 'badge-neutral'}`}>
-          Primary: {hasPrimary ? 'Ready' : 'Not Set'}
-        </span>
-        <span className={`badge ${hasSecondary ? 'badge-bull' : 'badge-neutral'}`}>
-          Fallback: {hasSecondary ? 'Ready' : 'Not Set'}
-        </span>
-        {result?.engine && (
-          <span className="text-muted mono" style={{ fontSize: 11, marginLeft: 'auto' }}>
-            Source: {result.engine}
-          </span>
-        )}
-      </div>
-
       {!anyConfigured && (
-        <div className="guardrail-box" style={{ marginTop: 10 }}>
-          <KeyRound size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+        <div className="guardrail-strip">
+          <KeyRound size={14} style={{ flexShrink: 0, marginTop: 1 }} />
           <span>
-            Set <code>PRIMARY_BRIEF_*</code> or <code>SECONDARY_BRIEF_*</code> in{' '}
-            <code>.env</code> (or Render Environment Variables) to generate live market briefs.
+            Configure <code>PRIMARY_BRIEF_*</code> or <code>SECONDARY_BRIEF_*</code> in Render
+            Environment Variables to enable live briefs.
           </span>
         </div>
       )}
 
-      <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-        <button
-          type="button"
-          className="btn-primary btn-neutral"
-          disabled={loading || !anyConfigured}
-          onClick={() => runBrief(Boolean(result))}
-        >
-          {loading ? (
-            <>
-              <RefreshCw size={14} className="spin" /> Generating {asset.symbol} brief...
-            </>
-          ) : (
-            <>
-              <Zap size={14} />{' '}
-              {result ? `Refresh ${asset.symbol} Brief` : `Generate ${asset.symbol} Brief`}
-            </>
-          )}
-        </button>
-      </div>
+      <button
+        type="button"
+        className="btn-primary btn-neutral"
+        disabled={loading || !anyConfigured}
+        onClick={() => runBrief(Boolean(result))}
+      >
+        {loading ? (
+          <>
+            <RefreshCw size={14} className="spin" /> Analyzing {asset.symbol}...
+          </>
+        ) : (
+          <>
+            <Zap size={14} />{' '}
+            {result ? `Refresh ${asset.symbol} Brief` : `Generate ${asset.symbol} Brief`}
+          </>
+        )}
+      </button>
 
       {error && (
-        <div className="guardrail-box" style={{ marginTop: 10 }}>
-          <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
+        <div className="guardrail-strip" style={{ marginTop: 10 }}>
+          <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
           <span>{error}</span>
         </div>
       )}
@@ -144,11 +114,11 @@ export default function DeskBriefPanel({
       {brief && (
         <div className="brief-output">
           <div className="brief-verdict-row">
-            <span className={`badge ${verdictClass}`} style={{ fontSize: 12, padding: '3px 9px' }}>
-              Verdict: {brief.verdict?.replace('_', ' ')}
+            <span className={`badge ${verdictClass}`}>
+              {brief.verdict?.replace('_', ' ')}
             </span>
             <span className="mono" style={{ fontSize: 12, fontWeight: 600 }}>
-              Conviction: {brief.conviction}%
+              {brief.conviction}% conviction
             </span>
             {result.generatedAt && (
               <span className="text-muted mono" style={{ fontSize: 11, marginLeft: 'auto' }}>
@@ -161,32 +131,29 @@ export default function DeskBriefPanel({
           <p className="brief-body">{brief.thesis}</p>
 
           {brief.whaleAndSentimentRead && (
-            <div className="brief-block">
-              <div className="brief-block-title">Whale &amp; Sentiment Read</div>
+            <div className="brief-note">
+              <div className="brief-note-title">Flow &amp; Sentiment</div>
               <p className="brief-body">{brief.whaleAndSentimentRead}</p>
             </div>
           )}
 
           {brief.executionPlan && (
-            <div className="brief-block">
-              <div className="brief-block-title">Execution Discipline</div>
+            <div className="brief-note">
+              <div className="brief-note-title">Execution</div>
               <p className="brief-body">{brief.executionPlan}</p>
             </div>
           )}
 
           {brief.invalidationRule && (
-            <div className="brief-block">
-              <div className="brief-block-title">
-                <ShieldCheck size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
-                Invalidation Rule
-              </div>
+            <div className="brief-note">
+              <div className="brief-note-title">Invalidation</div>
               <p className="brief-body">{brief.invalidationRule}</p>
             </div>
           )}
 
           {Array.isArray(brief.redFlags) && brief.redFlags.length > 0 && (
-            <div className="brief-block">
-              <div className="brief-block-title text-amber">Red Flags</div>
+            <div className="brief-note warn">
+              <div className="brief-note-title text-amber">Risks</div>
               <ul className="brief-list">
                 {brief.redFlags.map((flag, i) => (
                   <li key={i}>{flag}</li>

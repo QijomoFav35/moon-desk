@@ -8,6 +8,16 @@ export function fmtPrice(val) {
   })}`;
 }
 
+export function fmtUsd(val, showPlus = false) {
+  if (val == null || Number.isNaN(val)) return '—';
+  const num = Number(val);
+  const sign = num < 0 ? '-' : showPlus && num > 0 ? '+' : '';
+  return `${sign}$${Math.abs(num).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export function fmtCompactUsd(val) {
   if (val == null || Number.isNaN(val)) return '—';
   const abs = Math.abs(val);
@@ -24,5 +34,13 @@ export function fmtTime(ts) {
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
+  });
+}
+
+export function fmtShortTime(ts) {
+  if (!ts) return '';
+  return new Date(ts).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }

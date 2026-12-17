@@ -1,6 +1,6 @@
 import React from 'react';
 import { BookOpen, Trash2 } from 'lucide-react';
-import { estimateRoiFeePct, fmtPrice, fmtTime } from '../utils/format';
+import { estimateRoiFeePct, fmtPrice, fmtTime, fmtUsd } from '../utils/format';
 
 export function computeLivePaperPnl(trade, livePrice) {
   if (!livePrice || !trade.entryPrice) return { netPnl: 0, movePct: 0 };
@@ -23,39 +23,39 @@ export function computeLivePaperPnl(trade, livePrice) {
 export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrades }) {
   const closed = trades.filter((t) => t.status !== 'OPEN');
   const wins = closed.filter((t) => (t.realizedNetPnl ?? 0) > 0);
-  const winRate = closed.length > 0 ? ((wins.length / closed.length) * 100).toFixed(1) : '—';
+  const winRate = closed.length > 0 ? `${((wins.length / closed.length) * 100).toFixed(1)}%` : '—';
   const totalRealized = closed.reduce((s, t) => s + (t.realizedNetPnl || 0), 0);
   const expectancy = closed.length > 0 ? totalRealized / closed.length : 0;
 
   return (
-    <div className="panel">
-      <div className="panel-header">
-        <div className="panel-title">
-          <BookOpen size={15} /> Paper-Trade Journal (Moon.com Fee-Adjusted)
+    <section className="journal-wrap">
+      <div className="section-head">
+        <div className="section-title">
+          <BookOpen size={14} /> Paper Journal
         </div>
         <div className="journal-stats mono">
           <span>
-            Trades: <strong>{trades.length}</strong> ({closed.length} closed)
+            Trades <strong>{trades.length}</strong> ({closed.length} closed)
           </span>
           <span>
-            Win Rate: <strong>{winRate}%</strong>
+            Win Rate <strong>{winRate}</strong>
           </span>
           <span>
-            Realized Net:{' '}
+            Realized{' '}
             <strong className={totalRealized >= 0 ? 'text-bull' : 'text-bear'}>
-              {totalRealized >= 0 ? '+' : ''}${totalRealized.toFixed(2)}
+              {fmtUsd(totalRealized, true)}
             </strong>
           </span>
           <span>
-            EV / Trade:{' '}
+            EV/Trade{' '}
             <strong className={expectancy >= 0 ? 'text-bull' : 'text-bear'}>
-              {expectancy >= 0 ? '+' : ''}${expectancy.toFixed(2)}
+              {fmtUsd(expectancy, true)}
             </strong>
           </span>
           {trades.length > 0 && (
             <button type="button" className="btn-sm" onClick={onClearTrades}>
               <Trash2 size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-              Reset Log
+              Clear
             </button>
           )}
         </div>
@@ -63,9 +63,8 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
 
       {trades.length === 0 ? (
         <div className="empty-state">
-          No paper trades logged yet. Select any of the 5 candidate tickers above and click
-          &ldquo;Log Paper Trade&rdquo; to track live P&amp;L with Moon.com&rsquo;s exact open
-          and dynamic ROI fees.
+          No paper positions logged. Use the Setup panel on the right to log fee-adjusted
+          paper trades and track live realized expectancy.
         </div>
       ) : (
         <div className="journal-table-wrap">
@@ -74,12 +73,12 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
               <tr>
                 <th>Time</th>
                 <th>Ticker</th>
-                <th>Dir</th>
-                <th>Wager / Lev</th>
+                <th>Side</th>
+                <th>Size</th>
                 <th>Entry</th>
-                <th>Live / Exit</th>
+                <th>Mark / Exit</th>
                 <th>TP / SL</th>
-                <th>Net P&amp;L (after fees)</th>
+                <th>Net P&amp;L</th>
                 <th>Status</th>
                 <th></th>
               </tr>
@@ -105,25 +104,24 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
                       </span>
                     </td>
                     <td>
-                      ${t.wagerUsd} @ {t.leverage}x
+                      {fmtUsd(t.wagerUsd)} @ {t.leverage}x
                     </td>
-                    <td>{fmtPrice(t.entryPrice, t.symbol)}</td>
-                    <td>{fmtPrice(isOpen ? livePrice : t.exitPrice, t.symbol)}</td>
+                    <td>{fmtPrice(t.entryPrice)}</td>
+                    <td>{fmtPrice(isOpen ? livePrice : t.exitPrice)}</td>
                     <td className="text-muted">
-                      {fmtPrice(t.autoProfitPrice, t.symbol)} /{' '}
-                      {fmtPrice(t.autoLossPrice, t.symbol)}
+                      {fmtPrice(t.autoProfitPrice)} / {fmtPrice(t.autoLossPrice)}
                     </td>
                     <td
                       style={{ fontWeight: 600 }}
                       className={displayPnl >= 0 ? 'text-bull' : 'text-bear'}
                     >
-                      {displayPnl >= 0 ? '+' : ''}${displayPnl.toFixed(2)}
+                      {fmtUsd(displayPnl, true)}
                     </td>
                     <td>
                       <span
                         className={`badge ${
                           t.status === 'OPEN'
-                            ? 'badge-blue'
+                            ? 'badge-neutral'
                             : t.status === 'HIT TP'
                             ? 'badge-bull'
                             : t.status === 'BUSTED' || t.status === 'HIT SL'
@@ -141,7 +139,7 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
                           className="btn-sm"
                           onClick={() => onCloseTrade(t.id, livePrice, 'CLOSED')}
                         >
-                          Close Now
+                          Close
                         </button>
                       )}
                     </td>
@@ -152,6 +150,6 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

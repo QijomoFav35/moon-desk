@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { fmtPrice } from '../utils/format';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fmtCompactUsd, fmtPrice, fmtShortTime } from '../utils/format';
 
 function computeEMA(values, period) {
   if (!values.length) return [];
@@ -11,12 +11,43 @@ function computeEMA(values, period) {
   return res;
 }
 
+function aggregateCandles(rawCandles, groupSize) {
+  if (!rawCandles?.length || groupSize <= 1) return rawCandles || [];
+  const out = [];
+  for (let i = 0; i < rawCandles.length; i += groupSize) {
+    const chunk = rawCandles.slice(i, i + groupSize);
+    if (!chunk.length) continue;
+    out.push({
+      ts: chunk[0].ts,
+      open: chunk[0].open,
+      high: Math.max(...chunk.map((c) => c.high)),
+      low: Math.min(...chunk.map((c) => c.low)),
+      close: chunk[chunk.length - 1].close,
+      volume: chunk.reduce((s, c) => s + (c.volume || 0), 0),
+    });
+  }
+  return out;
+}
+
+const TF_OPTIONS = [
+  { key: '5m', group: 1 },
+  { key: '15m', group: 3 },
+  { key: '30m', group: 6 },
+];
+
 export default function PriceChart({ asset, opportunity, customSetup }) {
   const canvasRef = useRef(null);
+  const [timeframe, setTimeframe] = useState('5m');
+  const [hoverIdx, setHoverIdx] = useState(null);
+
+  const candles = useMemo(() => {
+    const tf = TF_OPTIONS.find((t) => t.key === timeframe) || TF_OPTIONS[0];
+    return aggregateCandles(asset?.candles || [], tf.group).slice(-60);
+  }, [asset?.candles, timeframe]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !asset?.candles?.length) return;
+    if (!canvas || !candles.length) return;
     const ctx = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -26,18 +57,17 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
 
     const w = rect.width;
     const h = rect.height;
-    const pad = { top: 18, right: 76, bottom: 24, left: 10 };
+    const pad = { top: 14, right: 86, bottom: 26, left: 8 };
     const plotW = w - pad.left - pad.right;
-    const plotH = h - pad.top - pad.bottom;
+    const volH = 44;
+    const priceH = h - pad.top - pad.bottom - volH - 8;
 
     ctx.clearRect(0, 0, w, h);
 
-    const candles = asset.candles.slice(-60);
     const closes = candles.map((c) => c.close);
     const ema9 = computeEMA(closes, 9);
     const ema21 = computeEMA(closes, 21);
 
-    // Compute price bounds including candles and key setup lines (entry, target, stop)
     let minP = Infinity;
     let maxP = -Infinity;
     for (const c of candles) {
@@ -48,31 +78,77 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
     const setup = customSetup || opportunity?.setup;
     if (setup) {
       for (const lv of [setup.autoProfitPrice, setup.autoLossPrice]) {
-        if (lv && lv > 0) {
-          // Only stretch chart up to reasonable distance so candles stay readable
-          if (Math.abs(lv - asset.price) / asset.price < 0.06) {
-            minP = Math.min(minP, lv);
-            maxP = Math.max(maxP, lv);
-          }
+        if (lv && lv > 0 && Math.abs(lv - asset.price) / asset.price < 0.05) {
+          minP = Math.min(minP, lv);
+          maxP = Math.max(maxP, lv);
         }
       }
     }
 
     const range = maxP - minP || asset.price * 0.01 || 1;
-    minP -= range * 0.08;
-    maxP += range * 0.08;
+    minP -= range * 0.09;
+    maxP += range * 0.09;
 
-    const yFor = (p) => pad.top + ((maxP - p) / (maxP - minP)) * plotH;
+    const yFor = (p) => pad.top + ((maxP - p) / (maxP - minP)) * priceH;
     const xStep = plotW / Math.max(1, candles.length);
 
-    // Subtle horizontal gridlines + price axis
-    ctx.strokeStyle = 'rgba(37, 50, 69, 0.55)';
+    // Track occupied Y positions on the right axis so tags never collide
+    const placedTags = [];
+    const reserveTagY = (rawY) => {
+      let y = Math.max(pad.top + 9, Math.min(pad.top + priceH - 9, rawY));
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const clash = placedTags.find((py) => Math.abs(py - y) < 18);
+        if (clash == null) break;
+        y += y >= clash ? 18 : -18;
+      }
+      placedTags.push(y);
+      return y;
+    };
+
+    // Prepare priority right-axis tags first (live price, TP, SL)
+    const activeTags = [];
+    if (asset.price >= minP && asset.price <= maxP) {
+      activeTags.push({
+        rawY: yFor(asset.price),
+        text: fmtPrice(asset.price),
+        bg: '#f0f2f5',
+        fg: '#090a0c',
+      });
+    }
+    if (setup) {
+      if (setup.autoProfitPrice >= minP && setup.autoProfitPrice <= maxP) {
+        activeTags.push({
+          rawY: yFor(setup.autoProfitPrice),
+          text: `TP ${fmtPrice(setup.autoProfitPrice)}`,
+          bg: '#089981',
+          fg: '#ffffff',
+          lineColor: '#089981',
+        });
+      }
+      if (setup.autoLossPrice >= minP && setup.autoLossPrice <= maxP) {
+        activeTags.push({
+          rawY: yFor(setup.autoLossPrice),
+          text: `SL ${fmtPrice(setup.autoLossPrice)}`,
+          bg: '#f23645',
+          fg: '#ffffff',
+          lineColor: '#f23645',
+        });
+      }
+    }
+
+    // Reserve priority tag coordinates
+    for (const tag of activeTags) {
+      tag.y = reserveTagY(tag.rawY);
+    }
+
+    // Gridlines (skip grey text label if it would collide with a priority tag)
+    ctx.strokeStyle = 'rgba(32, 36, 44, 0.8)';
     ctx.lineWidth = 1;
-    ctx.font = '11px "IBM Plex Mono", monospace';
-    ctx.fillStyle = '#64748b';
+    ctx.font = '10.5px "IBM Plex Mono", monospace';
+    ctx.fillStyle = '#5c6370';
     ctx.textAlign = 'left';
 
-    const gridSteps = 5;
+    const gridSteps = 4;
     for (let i = 0; i <= gridSteps; i++) {
       const p = minP + ((maxP - minP) * i) / gridSteps;
       const y = yFor(p);
@@ -80,15 +156,34 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.moveTo(pad.left, y);
       ctx.lineTo(w - pad.right, y);
       ctx.stroke();
-      ctx.fillText(fmtPrice(p, asset.symbol), w - pad.right + 6, y + 4);
+
+      const collides = placedTags.some((ty) => Math.abs(ty - y) < 16);
+      if (!collides) {
+        ctx.fillText(fmtPrice(p), w - pad.right + 6, y + 3.5);
+      }
     }
 
-    // Draw candles
-    const bodyW = Math.max(2, Math.min(9, xStep * 0.62));
+    // Volume histogram in bottom band
+    const volBaseY = h - pad.bottom;
+    const validVols = candles.map((c) => c.volume || 0).filter((v) => v > 0);
+    const sortedV = [...validVols].sort((a, b) => a - b);
+    const p95Vol = sortedV[Math.floor(sortedV.length * 0.92)] || 1;
+    const barW = Math.max(2, Math.min(8, xStep * 0.62));
+
+    candles.forEach((c, i) => {
+      const cx = pad.left + i * xStep + xStep / 2;
+      const vRatio = Math.min(1, (c.volume || 0) / p95Vol);
+      const bh = Math.max(1, vRatio * volH);
+      ctx.fillStyle =
+        c.close >= c.open ? 'rgba(8, 153, 129, 0.28)' : 'rgba(242, 54, 69, 0.28)';
+      ctx.fillRect(cx - barW / 2, volBaseY - bh, barW, bh);
+    });
+
+    // Candles
     candles.forEach((c, i) => {
       const cx = pad.left + i * xStep + xStep / 2;
       const isUp = c.close >= c.open;
-      const color = isUp ? '#10b981' : '#ef4444';
+      const color = isUp ? '#089981' : '#f23645';
       const yHigh = yFor(c.high);
       const yLow = yFor(c.low);
       const yOpen = yFor(c.open);
@@ -104,11 +199,11 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.fillStyle = color;
       const top = Math.min(yOpen, yClose);
       const height = Math.max(1.5, Math.abs(yClose - yOpen));
-      ctx.fillRect(cx - bodyW / 2, top, bodyW, height);
+      ctx.fillRect(cx - barW / 2, top, barW, height);
     });
 
-    // Helper for overlay lines
-    const drawCurve = (arr, color, width = 1.4) => {
+    // EMA curves
+    const drawCurve = (arr, color, width = 1.25) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = width;
       ctx.beginPath();
@@ -121,17 +216,17 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.stroke();
     };
 
-    drawCurve(ema9, '#38bdf8', 1.4);
-    drawCurve(ema21, '#f59e0b', 1.3);
+    drawCurve(ema9, '#c7cdd6', 1.2);
+    drawCurve(ema21, '#e5a93b', 1.2);
 
-    // VWAP horizontal reference
+    // Session VWAP dashed line
     const vwap = opportunity?.indicators?.vwap;
     if (vwap && vwap >= minP && vwap <= maxP) {
       const yV = yFor(vwap);
       ctx.save();
-      ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = '#a78bfa';
-      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = '#7e8794';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(pad.left, yV);
       ctx.lineTo(w - pad.right, yV);
@@ -139,88 +234,152 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.restore();
     }
 
-    // Draw Setup Levels (Auto Profit, Auto Loss, Bust)
-    const drawLevel = (price, label, color, dashed = true) => {
-      if (!price || price < minP || price > maxP) return;
-      const y = yFor(price);
+    // Horizontal setup lines & non-overlapping axis badges
+    for (const tag of activeTags) {
+      if (tag.lineColor) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = tag.lineColor;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, tag.rawY);
+        ctx.lineTo(w - pad.right, tag.rawY);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.fillStyle = tag.bg;
+      ctx.fillRect(w - pad.right + 2, tag.y - 8, pad.right - 4, 16);
+      ctx.fillStyle = tag.fg;
+      ctx.font = '600 9.5px "IBM Plex Mono", monospace';
+      ctx.fillText(tag.text, w - pad.right + 5, tag.y + 3);
+    }
+
+    // X-axis timestamps (5 evenly spaced)
+    ctx.fillStyle = '#5c6370';
+    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.textAlign = 'center';
+    const xLabelCount = Math.min(5, candles.length);
+    for (let i = 0; i < xLabelCount; i++) {
+      const idx = Math.floor((i * (candles.length - 1)) / Math.max(1, xLabelCount - 1));
+      const cx = pad.left + idx * xStep + xStep / 2;
+      ctx.fillText(fmtShortTime(candles[idx].ts), cx, h - 7);
+    }
+
+    // Hover crosshair
+    if (hoverIdx != null && candles[hoverIdx]) {
+      const hc = candles[hoverIdx];
+      const cx = pad.left + hoverIdx * xStep + xStep / 2;
+      const cy = yFor(hc.close);
       ctx.save();
-      if (dashed) ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.25;
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(240, 242, 245, 0.35)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(pad.left, y);
-      ctx.lineTo(w - pad.right, y);
+      ctx.moveTo(cx, pad.top);
+      ctx.lineTo(cx, volBaseY);
+      ctx.moveTo(pad.left, cy);
+      ctx.lineTo(w - pad.right, cy);
       ctx.stroke();
       ctx.restore();
-
-      // Tag on right axis
-      ctx.fillStyle = color;
-      ctx.fillRect(w - pad.right + 2, y - 9, pad.right - 4, 17);
-      ctx.fillStyle = '#0b1017';
-      ctx.font = '600 10px "IBM Plex Mono", monospace';
-      ctx.fillText(label, w - pad.right + 6, y + 3);
-    };
-
-    if (setup) {
-      drawLevel(setup.autoProfitPrice, 'TP', '#10b981', true);
-      drawLevel(setup.autoLossPrice, 'SL', '#ef4444', true);
-      drawLevel(setup.bustPrice, 'BUST', '#f59e0b', true);
     }
+  }, [asset, candles, opportunity, customSetup, hoverIdx]);
 
-    // Live price tag
-    if (asset.price >= minP && asset.price <= maxP) {
-      const yNow = yFor(asset.price);
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(w - pad.right + 2, yNow - 9, pad.right - 4, 18);
-      ctx.fillStyle = '#0b1017';
-      ctx.font = '600 10px "IBM Plex Mono", monospace';
-      ctx.fillText(fmtPrice(asset.price, asset.symbol), w - pad.right + 5, yNow + 3);
+  const handleMouseMove = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !candles.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left - 8;
+    const plotW = rect.width - 94;
+    if (x < 0 || x > plotW) {
+      setHoverIdx(null);
+      return;
     }
-  }, [asset, opportunity, customSetup]);
+    const idx = Math.min(
+      candles.length - 1,
+      Math.max(0, Math.floor((x / plotW) * candles.length))
+    );
+    setHoverIdx(idx);
+  };
 
   const ind = opportunity?.indicators || {};
+  const inspected = hoverIdx != null ? candles[hoverIdx] : candles[candles.length - 1];
 
   return (
-    <div className="panel">
-      <div className="panel-header">
-        <div>
-          <div className="panel-title">
-            {asset.symbol} · 5m Live Structure
+    <div className="section-block">
+      <div className="section-head">
+        <div className="chart-toolbar">
+          <div className="section-title">
+            {asset.symbol}
             <span className="badge badge-neutral">{asset.marketState}</span>
           </div>
-          <div className="panel-sub">{asset.name} — external live price feed with projected Moon.com TP / SL levels</div>
+          <div className="tf-group">
+            {TF_OPTIONS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                className={`tf-btn ${timeframe === t.key ? 'active' : ''}`}
+                onClick={() => setTimeframe(t.key)}
+              >
+                {t.key}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="mono" style={{ fontSize: 20, fontWeight: 700 }}>
-          {fmtPrice(asset.price, asset.symbol)}{' '}
+        <div className="mono" style={{ fontSize: 19, fontWeight: 700 }}>
+          {fmtPrice(asset.price)}{' '}
           <span
-            style={{ fontSize: 13 }}
+            style={{ fontSize: 12.5 }}
             className={asset.changePct >= 0 ? 'text-bull' : 'text-bear'}
           >
             {asset.changePct >= 0 ? '+' : ''}
-            {asset.changePct}%
+            {asset.changePct.toFixed(2)}%
           </span>
         </div>
       </div>
 
-      <div className="chart-canvas-wrap">
+      {/* Hover OHLCV Readout */}
+      <div className="ohlc-readout mono">
+        {inspected ? (
+          <>
+            <span>{fmtShortTime(inspected.ts)}</span>
+            <span>O {fmtPrice(inspected.open)}</span>
+            <span>H {fmtPrice(inspected.high)}</span>
+            <span>L {fmtPrice(inspected.low)}</span>
+            <span className={inspected.close >= inspected.open ? 'text-bull' : 'text-bear'}>
+              C {fmtPrice(inspected.close)}
+            </span>
+            {inspected.volume > 0 && (
+              <span>Vol {fmtCompactUsd(inspected.volume * inspected.close)}</span>
+            )}
+          </>
+        ) : (
+          <span>Loading candles...</span>
+        )}
+      </div>
+
+      <div
+        className="chart-canvas-wrap"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+      >
         <canvas ref={canvasRef} />
       </div>
 
       <div className="chart-legend">
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#38bdf8' }} /> EMA 9
+          <span className="legend-swatch" style={{ background: '#c7cdd6' }} /> EMA 9
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#f59e0b' }} /> EMA 21
+          <span className="legend-swatch" style={{ background: '#e5a93b' }} /> EMA 21
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#a78bfa' }} /> Session VWAP
+          <span className="legend-swatch" style={{ background: '#7e8794' }} /> VWAP
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#10b981' }} /> Auto Profit (TP)
+          <span className="legend-swatch" style={{ background: '#089981' }} /> Auto Profit
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#ef4444' }} /> Auto Loss (SL)
+          <span className="legend-swatch" style={{ background: '#f23645' }} /> Auto Loss
         </span>
       </div>
 
@@ -228,7 +387,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         <div className="metric-cell">
           <span className="metric-label">Session VWAP</span>
           <span className="metric-val mono">
-            {fmtPrice(ind.vwap, asset.symbol)}{' '}
+            {fmtPrice(ind.vwap)}{' '}
             <span className={ind.vwapDiffPct >= 0 ? 'text-bull' : 'text-bear'}>
               ({ind.vwapDiffPct >= 0 ? '+' : ''}
               {ind.vwapDiffPct ?? 0}%)
@@ -239,18 +398,20 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
           <span className="metric-label">RSI (14)</span>
           <span
             className={`metric-val mono ${
-              ind.rsi > 70 ? 'text-amber' : ind.rsi < 30 ? 'text-amber' : ''
+              ind.rsi > 70 || ind.rsi < 30 ? 'text-amber' : ''
             }`}
           >
             {ind.rsi ?? '—'}
           </span>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">5m ATR Volatility</span>
-          <span className="metric-val mono">{ind.atrPct != null ? `${ind.atrPct}%` : '—'}</span>
+          <span className="metric-label">5m ATR</span>
+          <span className="metric-val mono">
+            {ind.atrPct != null ? `${ind.atrPct}%` : '—'}
+          </span>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Desk Sentiment</span>
+          <span className="metric-label">Bias</span>
           <span
             className={`metric-val ${
               opportunity?.sentimentScore >= 57
@@ -260,13 +421,21 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
                 : 'text-muted'
             }`}
           >
-            {opportunity?.sentimentLabel || '—'} ({opportunity?.sentimentScore ?? 50}/100)
+            {opportunity?.sentimentLabel || '—'} ({opportunity?.sentimentScore ?? 50})
           </span>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Funding Rate</span>
+          <span className="metric-label">
+            {asset.assetClass === 'Crypto' ? 'Funding' : 'Session RVOL'}
+          </span>
           <span className="metric-val mono">
-            {ind.fundingRatePct != null ? `${ind.fundingRatePct}%` : 'N/A (Non-Perp)'}
+            {asset.assetClass === 'Crypto'
+              ? ind.fundingRatePct != null
+                ? `${ind.fundingRatePct}%`
+                : '—'
+              : asset.rvol != null
+              ? `${asset.rvol}x`
+              : '—'}
           </span>
         </div>
       </div>

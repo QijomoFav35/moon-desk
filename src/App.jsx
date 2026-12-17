@@ -16,6 +16,7 @@ export default function App() {
   const [selectedSymbol, setSelectedSymbol] = useState('BTC');
   const [wager, setWager] = useState(100);
   const [leverageOverride, setLeverageOverride] = useState(null);
+  const [nyClock, setNyClock] = useState('');
   const [trades, setTrades] = useState(() => {
     try {
       const saved = localStorage.getItem(JOURNAL_STORAGE_KEY);
@@ -25,16 +26,35 @@ export default function App() {
     }
   });
 
-  // Persist journal
+  useEffect(() => {
+    const tick = () => {
+      try {
+        setNyClock(
+          new Date().toLocaleTimeString('en-US', {
+            timeZone: 'America/New_York',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+          })
+        );
+      } catch {
+        setNyClock('');
+      }
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem(JOURNAL_STORAGE_KEY, JSON.stringify(trades));
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [trades]);
 
-  // Connect to live WebSocket + initial REST fetch
   useEffect(() => {
     let ws;
     let reconnectTimer;
@@ -75,7 +95,6 @@ export default function App() {
     };
   }, []);
 
-  // Auto-settle open paper trades if live price hits TP, SL, or Bust
   useEffect(() => {
     if (!snapshot?.assets) return;
     setTrades((prev) => {
@@ -183,16 +202,15 @@ export default function App() {
 
   return (
     <div className="desk-shell">
-      {/* Header */}
       <header className="desk-header">
         <div className="desk-brand">
-          <h1>Moon Trade Desk</h1>
-          <span>Live Sentiment, Whale Flow &amp; Fee-Aware Paper Setup Engine</span>
+          <h1>Moon Desk</h1>
         </div>
-        <div className="header-meta">
+        <div className="header-meta mono">
+          {nyClock && <span className="meta-item">NY {nyClock} ET</span>}
           {fg?.fearGreedValue != null && (
-            <div className="status-chip mono">
-              Crypto Fear &amp; Greed:{' '}
+            <span className="meta-item">
+              Fear &amp; Greed{' '}
               <strong
                 className={
                   fg.fearGreedValue >= 55
@@ -202,26 +220,26 @@ export default function App() {
                     : 'text-amber'
                 }
               >
-                {fg.fearGreedValue} ({fg.fearGreedLabel})
+                {fg.fearGreedValue}
               </strong>
-            </div>
+            </span>
           )}
-          <div className="status-chip">
+          <span className="meta-item">
             <span className={`pulse-dot ${wsConnected ? '' : 'offline'}`} />
             {wsConnected
-              ? `Live (${snapshot?.cryptoProvider === 'coinbase' ? 'Coinbase' : 'Binance'} + Yahoo)`
-              : 'Reconnecting...'}
-          </div>
+              ? `${snapshot?.cryptoProvider === 'coinbase' ? 'Coinbase' : 'Binance'} + Yahoo`
+              : 'Reconnecting'}
+          </span>
         </div>
       </header>
 
-      {/* 5 Best-Candidate Ticker Strip */}
       <section className="ticker-strip">
         {TICKER_ORDER.map((sym) => {
           const a = snapshot?.assets?.[sym];
           const opp = snapshot?.opportunities?.[sym];
           const isActive = sym === selectedSymbol;
           const dir = opp?.direction || 'STAND_ASIDE';
+          const strong = dir !== 'STAND_ASIDE' && (opp?.confidence ?? 0) >= 55;
           return (
             <button
               type="button"
@@ -233,9 +251,9 @@ export default function App() {
                 <span className="ticker-symbol">{sym}</span>
                 <span
                   className={`badge ${
-                    dir === 'UP'
+                    strong && dir === 'UP'
                       ? 'badge-bull'
-                      : dir === 'DOWN'
+                      : strong && dir === 'DOWN'
                       ? 'badge-bear'
                       : 'badge-neutral'
                   }`}
@@ -244,14 +262,14 @@ export default function App() {
                 </span>
               </div>
               <div className="ticker-price-row mono">
-                <span className="ticker-price">{fmtPrice(a?.price, sym)}</span>
+                <span className="ticker-price">{fmtPrice(a?.price)}</span>
                 <span
                   className={`ticker-change ${
                     (a?.changePct ?? 0) >= 0 ? 'text-bull' : 'text-bear'
                   }`}
                 >
                   {(a?.changePct ?? 0) >= 0 ? '+' : ''}
-                  {a?.changePct ?? 0}%
+                  {(a?.changePct ?? 0).toFixed(2)}%
                 </span>
               </div>
               <div className="ticker-bottom">
@@ -263,7 +281,6 @@ export default function App() {
         })}
       </section>
 
-      {/* Main Desk Workspace */}
       {currentAsset ? (
         <main className="desk-grid">
           <div className="left-col">
@@ -295,10 +312,9 @@ export default function App() {
           </div>
         </main>
       ) : (
-        <div className="panel empty-state">Connecting to live market streams...</div>
+        <div className="section-block empty-state">Connecting to live streams...</div>
       )}
 
-      {/* Paper Trade Journal */}
       <PaperJournal
         trades={trades}
         assets={snapshot?.assets}
