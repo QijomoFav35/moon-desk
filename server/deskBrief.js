@@ -38,7 +38,22 @@ function buildContextPrompt(asset, opp, setup, globalSentiment) {
       whaleSell15mUsd: ind.whaleSellUsd,
       recentWhaleEvents: recentWhales,
       fundingRatePct: ind.fundingRatePct,
-      openInterestUsd: asset.openInterestUsd,
+      openInterestUsd: asset.hyperliquid?.oiUsd ?? asset.openInterestUsd,
+      perpOiDelta1hUsd: asset.hyperliquid?.oiDelta1hUsd,
+      perpOiDelta4hUsd: asset.hyperliquid?.oiDelta4hUsd,
+      perpFundingAnnPct: asset.hyperliquid?.fundingAnnPct,
+      perpBasisPct: asset.hyperliquid?.basisPct,
+      hyperliquidSharps: asset.hyperliquid
+        ? {
+            longUsd: asset.hyperliquid.sharpLongUsd,
+            shortUsd: asset.hyperliquid.sharpShortUsd,
+            netUsd: asset.hyperliquid.sharpNetUsd,
+            leanPct: asset.hyperliquid.sharpLeanPct,
+            netDelta4hUsd: asset.hyperliquid.sharpNetDelta4hUsd,
+            longCount: asset.hyperliquid.sharpLongCount,
+            shortCount: asset.hyperliquid.sharpShortCount,
+          }
+        : null,
       longShortRatio: asset.longShortRatio,
     },
     macroSentiment: globalSentiment,

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, Send, X } from 'lucide-react';
 import PriceChart from './components/PriceChart';
+import SharpFlowPanel from './components/SharpFlowPanel';
 import WhaleAndBook from './components/WhaleAndBook';
 import SetupPanel from './components/SetupPanel';
 import DeskBriefPanel from './components/DeskBriefPanel';
@@ -198,11 +199,9 @@ export default function App() {
     for (const sym of TICKER_ORDER) {
       const opp = snapshot.opportunities[sym];
       const a = snapshot.assets[sym];
-      if (!opp || !a?.price || opp.direction === 'STAND_ASIDE') continue;
-      if (!opp.alertEligible && opp.confidence < 60) continue;
-      const score = (opp.alertEligible ? 100 : 0) + opp.confidence;
-      if (!best || score > best.score) {
-        best = { sym, opp, asset: a, score };
+      if (!opp || !a?.price || !opp.alertEligible) continue;
+      if (!best || opp.confidence > best.opp.confidence) {
+        best = { sym, opp, asset: a };
       }
     }
     return best;
@@ -422,8 +421,9 @@ export default function App() {
           const a = snapshot?.assets?.[sym];
           const opp = snapshot?.opportunities?.[sym];
           const isActive = sym === selectedSymbol;
-          const dir = opp?.direction || 'STAND_ASIDE';
-          const strong = dir !== 'STAND_ASIDE' && (opp?.confidence ?? 0) >= 55;
+          const eligible = Boolean(opp?.alertEligible);
+          const dir = eligible ? opp.direction : 'FLAT';
+          const overnight = opp?.overnightSharpLean;
           return (
             <button
               type="button"
@@ -435,14 +435,22 @@ export default function App() {
                 <span className="ticker-symbol">{sym}</span>
                 <span
                   className={`badge ${
-                    strong && dir === 'UP'
+                    dir === 'UP'
                       ? 'badge-bull'
-                      : strong && dir === 'DOWN'
+                      : dir === 'DOWN'
                       ? 'badge-bear'
+                      : overnight
+                      ? 'badge-amber'
                       : 'badge-neutral'
                   }`}
                 >
-                  {dir === 'STAND_ASIDE' ? 'Wait' : `${dir} ${opp?.confidence ?? 0}%`}
+                  {dir === 'UP'
+                    ? `LONG ${opp.confidence}%`
+                    : dir === 'DOWN'
+                    ? `SHORT ${opp.confidence}%`
+                    : overnight
+                    ? `SHARPS ${overnight.side}`
+                    : 'FLAT'}
                 </span>
               </div>
               <div className="ticker-price-row mono">
@@ -473,6 +481,7 @@ export default function App() {
               opportunity={currentOpp}
               customSetup={activeSetup}
             />
+            <SharpFlowPanel asset={currentAsset} opportunity={currentOpp} />
             <WhaleAndBook asset={currentAsset} opportunity={currentOpp} />
             <NewsFeed asset={currentAsset} />
           </div>

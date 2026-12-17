@@ -1,0 +1,317 @@
+const HL_INFO_URL = 'https://api.hyperliquid.xyz/info';
+const HL_LEADERBOARD_URL = 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard';
+
+const HL_SYMBOL_MAP = {
+  BTC: { dex: null, coin: 'BTC' },
+  SOL: { dex: null, coin: 'SOL' },
+  NVDA: { dex: 'xyz', coin: 'xyz:NVDA' },
+  TSLA: { dex: 'xyz', coin: 'xyz:TSLA' },
+  'XAU/USD': { dex: 'xyz', coin: 'xyz:GOLD' },
+};
+
+const COIN_TO_DESK = {
+  BTC: 'BTC',
+  SOL: 'SOL',
+  'xyz:NVDA': 'NVDA',
+  'xyz:TSLA': 'TSLA',
+  'xyz:GOLD': 'XAU/USD',
+};
+
+async function hlPost(body) {
+  const res = await fetch(HL_INFO_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`Hyperliquid HTTP ${res.status}`);
+  return res.json();
+}
+
+export class HyperliquidTracker {
+  constructor() {
+    this.data = {};
+    this.oiHistory = {};
+    this.sharpNetHistory = {};
+    this.sharpWallets = [];
+    this.intervals = [];
+    this.lastSharpScanTs = null;
+
+    for (const sym of Object.keys(HL_SYMBOL_MAP)) {
+      this.data[sym] = {
+        coin: HL_SYMBOL_MAP[sym].coin,
+        markPx: null,
+        oraclePx: null,
+        basisPct: null,
+        oiUsd: null,
+        oiDelta1hUsd: null,
+        oiDelta4hUsd: null,
+        funding1hPct: null,
+        fundingAnnPct: null,
+        dayVolUsd: null,
+        sharpLongUsd: 0,
+        sharpShortUsd: 0,
+        sharpNetUsd: 0,
+        sharpNetDelta4hUsd: 0,
+        sharpLongCount: 0,
+        sharpShortCount: 0,
+        sharpLeanPct: 0,
+        sharpsScanned: 0,
+        topPositions: [],
+        updatedAt: null,
+      };
+      this.oiHistory[sym] = [];
+      this.sharpNetHistory[sym] = [];
+    }
+  }
+
+  async start() {
+    await this.pollMarketCtxs();
+
+    // Load sharp wallet cohort in background so startup stays instant
+    this._refreshLeaderboardAndPositions().catch((err) => {
+      console.error('[Hyperliquid] Initial sharp scan error:', err.message);
+    });
+
+    // Poll OI, funding, mark/oracle every 30s
+    this.intervals.push(
+      setInterval(() => {
+        this.pollMarketCtxs();
+      }, 30000)
+    );
+
+    // Poll top sharp trader positions every 3 minutes
+    this.intervals.push(
+      setInterval(() => {
+        this.pollSharpPositions().catch(() => {});
+      }, 3 * 60 * 1000)
+    );
+
+    // Refresh sharp leaderboard cohort every 6 hours
+    this.intervals.push(
+      setInterval(() => {
+        this.refreshLeaderboard().catch(() => {});
+      }, 6 * 60 * 60 * 1000)
+    );
+  }
+
+  stop() {
+    for (const id of this.intervals) clearInterval(id);
+    this.intervals = [];
+  }
+
+  async _refreshLeaderboardAndPositions() {
+    await this.refreshLeaderboard();
+    await this.pollSharpPositions();
+  }
+
+  async pollMarketCtxs() {
+    const now = Date.now();
+    await Promise.allSettled([
+      this._pollDexCtx(null, now),
+      this._pollDexCtx('xyz', now),
+    ]);
+  }
+
+  async _pollDexCtx(dex, now) {
+    try {
+      const payload = dex ? { type: 'metaAndAssetCtxs', dex } : { type: 'metaAndAssetCtxs' };
+      const resp = await hlPost(payload);
+      const uni = resp?.[0]?.universe || [];
+      const ctxs = resp?.[1] || [];
+
+      for (let i = 0; i < uni.length; i++) {
+        const coin = uni[i]?.name;
+        const deskSym = COIN_TO_DESK[coin];
+        if (!deskSym) continue;
+        const ctx = ctxs[i];
+        if (!ctx) continue;
+
+        const markPx = parseFloat(ctx.markPx || 0);
+        const oraclePx = parseFloat(ctx.oraclePx || 0);
+        const oiCoins = parseFloat(ctx.openInterest || 0);
+        const oiUsd = markPx > 0 ? Math.round(oiCoins * markPx) : null;
+        const funding = parseFloat(ctx.funding || 0);
+        const dayVolUsd = Math.round(parseFloat(ctx.dayNtlVlm || 0));
+        const basisPct =
+          oraclePx > 0 && markPx > 0
+            ? Number((((markPx - oraclePx) / oraclePx) * 100).toFixed(4))
+            : null;
+
+        const entry = this.data[deskSym];
+        entry.markPx = markPx || entry.markPx;
+        entry.oraclePx = oraclePx || entry.oraclePx;
+        entry.basisPct = basisPct;
+        entry.oiUsd = oiUsd;
+        entry.funding1hPct = Number((funding * 100).toFixed(5));
+        entry.fundingAnnPct = Number((funding * 24 * 365 * 100).toFixed(1));
+        entry.dayVolUsd = dayVolUsd;
+        entry.updatedAt = now;
+
+        if (oiUsd != null) {
+          const hist = this.oiHistory[deskSym];
+          hist.push({ ts: now, oiUsd });
+          const cutoff = now - 4.5 * 60 * 60 * 1000;
+          this.oiHistory[deskSym] = hist.filter((h) => h.ts >= cutoff);
+
+          const h1 = this._findClosestPoint(this.oiHistory[deskSym], now - 60 * 60 * 1000);
+          const h4 = this._findClosestPoint(this.oiHistory[deskSym], now - 4 * 60 * 60 * 1000);
+          entry.oiDelta1hUsd = h1 ? oiUsd - h1.oiUsd : 0;
+          entry.oiDelta4hUsd = h4 ? oiUsd - h4.oiUsd : 0;
+        }
+      }
+    } catch (err) {
+      console.error(`[Hyperliquid] metaAndAssetCtxs (${dex || 'main'}) error:`, err.message);
+    }
+  }
+
+  _findClosestPoint(history, targetTs) {
+    if (!history || history.length < 2) return null;
+    // Return oldest point if history hasn't reached targetTs yet (so delta reflects session build-up)
+    if (history[0].ts > targetTs) return history[0];
+    let best = history[0];
+    for (const pt of history) {
+      if (pt.ts <= targetTs) best = pt;
+      else break;
+    }
+    return best;
+  }
+
+  async refreshLeaderboard() {
+    try {
+      const res = await fetch(HL_LEADERBOARD_URL);
+      if (!res.ok) return;
+      const json = await res.json();
+      const rows = json?.leaderboardRows || [];
+
+      // Select top 35 active, consistently profitable large traders (sharps)
+      const candidates = rows
+        .map((r) => {
+          const month = r.windowPerformances?.find((p) => p[0] === 'month')?.[1];
+          const week = r.windowPerformances?.find((p) => p[0] === 'week')?.[1];
+          const acct = parseFloat(r.accountValue || 0);
+          const monthPnl = parseFloat(month?.pnl || 0);
+          const monthRoi = parseFloat(month?.roi || 0);
+          const weekVol = parseFloat(week?.vlm || 0);
+          return {
+            addr: r.ethAddress,
+            acct,
+            monthPnl,
+            monthRoi,
+            weekVol,
+          };
+        })
+        .filter(
+          (c) =>
+            c.addr &&
+            c.acct >= 150000 &&
+            c.monthPnl >= 25000 &&
+            c.monthRoi >= 0.03 &&
+            c.weekVol >= 250000
+        )
+        .sort((a, b) => b.monthPnl - a.monthPnl)
+        .slice(0, 35);
+
+      if (candidates.length > 0) {
+        this.sharpWallets = candidates.map((c) => c.addr);
+        console.log(`[Hyperliquid] Loaded ${this.sharpWallets.length} active sharp wallets`);
+      }
+    } catch (err) {
+      console.error('[Hyperliquid] Leaderboard fetch error:', err.message);
+    }
+  }
+
+  async pollSharpPositions() {
+    if (!this.sharpWallets.length) return;
+    const now = Date.now();
+    const agg = {};
+    for (const sym of Object.keys(HL_SYMBOL_MAP)) {
+      agg[sym] = {
+        longUsd: 0,
+        shortUsd: 0,
+        longCount: 0,
+        shortCount: 0,
+        positions: [],
+      };
+    }
+
+    // Batch 5 wallets at a time to stay polite with Hyperliquid rate limits
+    const batchSize = 5;
+    for (let i = 0; i < this.sharpWallets.length; i += batchSize) {
+      const batch = this.sharpWallets.slice(i, i + batchSize);
+      await Promise.allSettled(
+        batch.map(async (addr) => {
+          const [mainRes, xyzRes] = await Promise.allSettled([
+            hlPost({ type: 'clearinghouseState', user: addr }),
+            hlPost({ type: 'clearinghouseState', user: addr, dex: 'xyz' }),
+          ]);
+
+          const states = [];
+          if (mainRes.status === 'fulfilled') states.push(mainRes.value);
+          if (xyzRes.status === 'fulfilled') states.push(xyzRes.value);
+
+          for (const st of states) {
+            for (const ap of st?.assetPositions || []) {
+              const p = ap?.position;
+              if (!p) continue;
+              const deskSym = COIN_TO_DESK[p.coin];
+              if (!deskSym) continue;
+              const szi = parseFloat(p.szi || 0);
+              const val = Math.abs(parseFloat(p.positionValue || 0));
+              if (!szi || val < 5000) continue;
+
+              const side = szi > 0 ? 'LONG' : 'SHORT';
+              const bucket = agg[deskSym];
+              if (side === 'LONG') {
+                bucket.longUsd += val;
+                bucket.longCount += 1;
+              } else {
+                bucket.shortUsd += val;
+                bucket.shortCount += 1;
+              }
+              bucket.positions.push({
+                wallet: `${addr.slice(0, 6)}...${addr.slice(-4)}`,
+                side,
+                usdValue: Math.round(val),
+                entryPx: parseFloat(p.entryPx || 0),
+                unrealizedPnl: Math.round(parseFloat(p.unrealizedPnl || 0)),
+              });
+            }
+          }
+        })
+      );
+    }
+
+    for (const [sym, bucket] of Object.entries(agg)) {
+      const entry = this.data[sym];
+      const total = bucket.longUsd + bucket.shortUsd;
+      const net = Math.round(bucket.longUsd - bucket.shortUsd);
+      entry.sharpLongUsd = Math.round(bucket.longUsd);
+      entry.sharpShortUsd = Math.round(bucket.shortUsd);
+      entry.sharpNetUsd = net;
+      entry.sharpLongCount = bucket.longCount;
+      entry.sharpShortCount = bucket.shortCount;
+      entry.sharpLeanPct = total > 0 ? Number(((net / total) * 100).toFixed(1)) : 0;
+      entry.sharpsScanned = this.sharpWallets.length;
+      entry.topPositions = bucket.positions
+        .sort((a, b) => b.usdValue - a.usdValue)
+        .slice(0, 5);
+
+      const hist = this.sharpNetHistory[sym];
+      hist.push({ ts: now, net });
+      const cutoff = now - 4.5 * 60 * 60 * 1000;
+      this.sharpNetHistory[sym] = hist.filter((h) => h.ts >= cutoff);
+      const ref4h = this._findClosestPoint(this.sharpNetHistory[sym], now - 4 * 60 * 60 * 1000);
+      entry.sharpNetDelta4hUsd = ref4h ? net - ref4h.net : 0;
+    }
+
+    this.lastSharpScanTs = now;
+  }
+
+  getForSymbol(sym) {
+    return this.data[sym] || null;
+  }
+
+  getAll() {
+    return this.data;
+  }
+}

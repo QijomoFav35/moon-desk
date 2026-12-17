@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { HyperliquidTracker } from './hyperliquidTracker.js';
 
 const BINANCE_REST = 'https://api.binance.com';
 const BINANCE_FAPI = 'https://fapi.binance.com';
@@ -44,11 +45,12 @@ export class MarketFeedHub {
       fearGreedLabel: 'Loading',
       updatedAt: null,
     };
-    this.cryptoProvider = 'binance'; // automatically falls back to 'coinbase' if geo-blocked (HTTP 451)
+    this.cryptoProvider = 'binance';
     this.cryptoWs = null;
     this.reconnectTimer = null;
     this.intervals = [];
     this.startedAt = Date.now();
+    this.hl = new HyperliquidTracker();
   }
 
   _initAsset(symbol, name, assetClass) {
@@ -103,6 +105,7 @@ export class MarketFeedHub {
       this.fetchYahooAsset('GC=F', 'XAU/USD'),
       this.fetchFearGreed(),
       this.fetchAllNews(),
+      this.hl.start(),
     ]);
 
     this.connectCryptoWs();
@@ -146,6 +149,7 @@ export class MarketFeedHub {
   stop() {
     for (const id of this.intervals) clearInterval(id);
     this.intervals = [];
+    this.hl.stop();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.cryptoWs) {
       this.cryptoWs.removeAllListeners();
@@ -889,11 +893,18 @@ export class MarketFeedHub {
   }
 
   getSnapshot() {
+    const assetsWithHl = {};
+    for (const [sym, a] of Object.entries(this.assets)) {
+      assetsWithHl[sym] = {
+        ...a,
+        hyperliquid: this.hl.getForSymbol(sym),
+      };
+    }
     return {
       ts: Date.now(),
       cryptoProvider: this.cryptoProvider,
       globalSentiment: this.globalSentiment,
-      assets: this.assets,
+      assets: assetsWithHl,
     };
   }
 }

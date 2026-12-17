@@ -129,8 +129,17 @@ const ASSET_PROFILES = {
 };
 
 export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 100) {
-  const { symbol, price, candles, candles1h, orderbook, whales, marketState, fundingRate } =
-    assetData;
+  const {
+    symbol,
+    price,
+    candles,
+    candles1h,
+    orderbook,
+    whales,
+    marketState,
+    fundingRate,
+    hyperliquid,
+  } = assetData;
   const profile = ASSET_PROFILES[symbol] || ASSET_PROFILES.BTC;
 
   if (!price || !candles || candles.length < 21) {
@@ -317,6 +326,28 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     }
   }
 
+  // Hyperliquid Sharp Positioning & Perp OI Confluence
+  const hl = hyperliquid || {};
+  const sharpTotalUsd = (hl.sharpLongUsd || 0) + (hl.sharpShortUsd || 0);
+  const sharpLeanPct = hl.sharpLeanPct || 0;
+  const sharpDelta4hUsd = hl.sharpNetDelta4hUsd || 0;
+  const oiDelta1hUsd = hl.oiDelta1hUsd || 0;
+  const hlBasisPct = hl.basisPct ?? 0;
+
+  if (sharpTotalUsd >= 100000) {
+    if (sharpLeanPct >= 20) {
+      rawScore += 22;
+      reasons.push(
+        `Hyperliquid sharps leaning long (+${sharpLeanPct.toFixed(0)}%, ${hl.sharpLongCount}L/${hl.sharpShortCount}S)`
+      );
+    } else if (sharpLeanPct <= -20) {
+      rawScore -= 22;
+      reasons.push(
+        `Hyperliquid sharps leaning short (${sharpLeanPct.toFixed(0)}%, ${hl.sharpLongCount}L/${hl.sharpShortCount}S)`
+      );
+    }
+  }
+
   if (typeof fundingRate === 'number') {
     if (fundingRate > 0.0004) {
       risks.push(`Elevated funding (${(fundingRate * 100).toFixed(3)}%) — crowded longs`);
@@ -428,24 +459,62 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     entryGatePass = false;
   }
 
-  const filterGates = [
-    { id: 'htf', label: '1h Trend Aligned', pass: htfPass },
-    { id: 'entry', label: entryGateLabel, pass: entryGatePass },
-    { id: 'integrity', label: 'Anti-Wash / Spoof', pass: integrityPass },
-    { id: 'fees', label: `Fee Floor (<21.5% ROI)`, pass: feeFloorPass },
-    { id: 'hours', label: profile.alertsMuted ? 'Chop Guardrail' : 'Market Hours', pass: hoursPass },
-  ];
-
-  const allGatesPassed = filterGates.every((g) => g.pass);
-  const absScore = Math.abs(rawScore);
-  const confidence = Math.min(95, Math.round(absScore * 1.05));
-
-  let direction = 'STAND_ASIDE';
-  if (!isStockClosed && !profile.alertsMuted && absScore >= 24) {
-    direction = rawScore > 0 ? 'UP' : 'DOWN';
+  // Guard 6: Sharp / Perp Positioning Gate (hard veto if sharps oppose by >25%)
+  let sharpGatePass = false;
+  let sharpVetoed = false;
+  if (sharpTotalUsd >= 100000) {
+    const sharpsOpposing =
+      (isUpBias && sharpLeanPct <= -25) || (!isUpBias && sharpLeanPct >= 25);
+    if (sharpsOpposing) {
+      sharpVetoed = true;
+      risks.push(
+        `VETO: Top Hyperliquid sharps are leaning ${sharpLeanPct > 0 ? 'LONG' : 'SHORT'} (${sharpLeanPct.toFixed(0)}%) against this setup`
+      );
+    }
+    const sharpsAligned =
+      (isUpBias && (sharpLeanPct >= 15 || sharpDelta4hUsd > 100000)) ||
+      (!isUpBias && (sharpLeanPct <= -15 || sharpDelta4hUsd < -100000));
+    sharpGatePass = !sharpVetoed && sharpsAligned;
+  } else {
+    // Before sharp wallet cohort has >$100K on this coin, check perp basis + OI alignment
+    sharpGatePass =
+      (isUpBias && (hlBasisPct >= 0 || oiDelta1hUsd >= 0)) ||
+      (!isUpBias && (hlBasisPct <= 0 || oiDelta1hUsd >= 0));
   }
 
-  const alertEligible = allGatesPassed && direction !== 'STAND_ASIDE' && confidence >= 55;
+  // Overnight / Off-Hours Sharp Lean Watch (does NOT fire a trade call while market is closed)
+  let overnightSharpLean = null;
+  if (isStockClosed && sharpTotalUsd >= 250000 && Math.abs(sharpLeanPct) >= 25) {
+    overnightSharpLean = {
+      side: sharpLeanPct > 0 ? 'LONG' : 'SHORT',
+      leanPct: sharpLeanPct,
+      netUsd: hl.sharpNetUsd,
+      delta4hUsd: sharpDelta4hUsd,
+      oiUsd: hl.oiUsd,
+    };
+  }
+
+  const absScore = Math.abs(rawScore);
+  const confidence = Math.min(95, Math.round(absScore * 0.92));
+  const convictionPass = confidence >= 65;
+
+  const filterGates = [
+    { id: 'htf', label: '1h Trend Aligned', pass: htfPass },
+    { id: 'sharps', label: sharpVetoed ? 'Sharps VETO' : 'Sharps / Perps Aligned', pass: sharpGatePass },
+    { id: 'entry', label: entryGateLabel, pass: entryGatePass },
+    { id: 'integrity', label: 'Anti-Wash / Spoof', pass: integrityPass },
+    { id: 'fees', label: 'Fee Floor (<21.5% ROI)', pass: feeFloorPass },
+    {
+      id: 'hours',
+      label: profile.alertsMuted ? 'Chop Guardrail' : 'Session & >=65% Conf',
+      pass: hoursPass && convictionPass,
+    },
+  ];
+
+  // HARD CAP RULE: Never emit a directional signal unless EVERY hard gate passes
+  const allGatesPassed = filterGates.every((g) => g.pass);
+  const direction = allGatesPassed ? previewDirection : 'STAND_ASIDE';
+  const alertEligible = allGatesPassed;
 
   risks.push('Close within 7.5 hours to avoid Moon.com 8h+ holding fees.');
 
@@ -456,6 +525,7 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     strategyName: profile.strategyName,
     backtestNote: profile.backtestNote,
     alertEligible,
+    overnightSharpLean,
     filterGates,
     direction,
     previewDirection,

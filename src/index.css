@@ -963,3 +963,32 @@ body,
 .gate-item.fail {
   color: var(--ink-muted);
 }
+
+.sharp-pos-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sharp-pos-row {
+  display: grid;
+  grid-template-columns: 52px 104px 82px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid rgba(32, 36, 44, 0.7);
+  font-size: 11.5px;
+}
+
+.sharp-pos-row:last-child {
+  border-bottom: none;
+}
+
+@media (max-width: 720px) {
+  .sharp-pos-row {
+    grid-template-columns: 52px 1fr auto;
+  }
+  .sharp-pos-row > :nth-child(2),
+  .sharp-pos-row > :nth-child(4) {
+    display: none;
+  }
+}

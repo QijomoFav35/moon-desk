@@ -54,7 +54,7 @@ export default function SetupPanel({
       <div className="section-head">
         <div className="section-title">
           Moon.com Setup
-          {opportunity.alertEligible && <span className="badge badge-bull">4D Pass</span>}
+          {opportunity.alertEligible && <span className="badge badge-bull">ALL GATES PASS</span>}
         </div>
         <span className="mono section-sub">{opportunity.strategyName}</span>
       </div>
@@ -79,7 +79,7 @@ export default function SetupPanel({
 
       <div className="setup-summary">
         <div>
-          <div className="metric-label">Signal</div>
+          <div className="metric-label">Status</div>
           <div
             className={`setup-direction ${
               highConviction && isUp
@@ -89,18 +89,14 @@ export default function SetupPanel({
                 : 'text-muted'
             }`}
           >
-            {isUp && <ArrowUpRight size={19} />}
-            {isDown && <ArrowDownRight size={19} />}
-            {isStandAside && <Minus size={18} />}
-            {isUp
-              ? highConviction
-                ? 'Long (Up)'
-                : 'Weak Long'
-              : isDown
-              ? highConviction
-                ? 'Short (Down)'
-                : 'Weak Short'
-              : 'Stand Aside'}
+            {highConviction && isUp && <ArrowUpRight size={19} />}
+            {highConviction && isDown && <ArrowDownRight size={19} />}
+            {!highConviction && <Minus size={18} />}
+            {highConviction && isUp
+              ? `LONG (${opportunity.confidence}%)`
+              : highConviction && isDown
+              ? `SHORT (${opportunity.confidence}%)`
+              : 'FLAT — No Trade'}
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
