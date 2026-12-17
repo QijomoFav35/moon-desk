@@ -68,6 +68,7 @@ export class MarketFeedHub {
       openInterestUsd: null,
       longShortRatio: null,
       candles: [],
+      candles1h: [],
       orderbook: {
         bids: [],
         asks: [],
@@ -88,6 +89,7 @@ export class MarketFeedHub {
 
     await Promise.allSettled([
       this.fetchCryptoKlinesAnd24h(),
+      this.fetchAll1hCandles(),
       this.fetchFuturesDerivatives(),
       this.fetchYahooAsset('NVDA', 'NVDA'),
       this.fetchYahooAsset('TSLA', 'TSLA'),
@@ -122,6 +124,7 @@ export class MarketFeedHub {
     this.intervals.push(
       setInterval(() => {
         this.fetchAllNews();
+        this.fetchAll1hCandles();
       }, 3 * 60 * 1000)
     );
 
@@ -624,6 +627,87 @@ export class MarketFeedHub {
       asset.lastUpdate = Date.now();
     } catch (e) {
       console.error(`[FeedHub] Yahoo fetch error (${targetSymbol}):`, e.message);
+    }
+  }
+
+  async fetchAll1hCandles() {
+    await Promise.allSettled([
+      this._fetchCrypto1h('BTCUSDT', 'BTC-USD', 'BTC'),
+      this._fetchCrypto1h('SOLUSDT', 'SOL-USD', 'SOL'),
+      this._fetchYahoo1h('NVDA', 'NVDA'),
+      this._fetchYahoo1h('TSLA', 'TSLA'),
+      this._fetchYahoo1h('GC=F', 'XAU/USD'),
+    ]);
+  }
+
+  async _fetchCrypto1h(binanceSym, coinbaseSym, targetSymbol) {
+    try {
+      const asset = this.assets[targetSymbol];
+      if (this.cryptoProvider === 'coinbase') {
+        const res = await fetch(
+          `${COINBASE_REST}/products/${coinbaseSym}/candles?granularity=3600`,
+          { headers: { 'User-Agent': 'MoonTradeDesk/1.0' } }
+        );
+        if (!res.ok) return;
+        const rows = await res.json();
+        asset.candles1h = rows
+          .slice(0, 48)
+          .reverse()
+          .map((r) => ({
+            ts: r[0] * 1000,
+            low: Number(r[1]),
+            high: Number(r[2]),
+            open: Number(r[3]),
+            close: Number(r[4]),
+            volume: Number(r[5]),
+          }));
+        return;
+      }
+
+      const res = await fetch(
+        `${BINANCE_REST}/api/v3/klines?symbol=${binanceSym}&interval=1h&limit=48`
+      );
+      if (!res.ok) return;
+      const rows = await res.json();
+      asset.candles1h = rows.map((r) => ({
+        ts: r[0],
+        open: parseFloat(r[1]),
+        high: parseFloat(r[2]),
+        low: parseFloat(r[3]),
+        close: parseFloat(r[4]),
+        volume: parseFloat(r[5]),
+      }));
+    } catch {
+      // ignore
+    }
+  }
+
+  async _fetchYahoo1h(yahooTicker, targetSymbol) {
+    try {
+      const url = `${YAHOO_CHART}/${encodeURIComponent(yahooTicker)}?interval=60m&range=5d`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) return;
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (!result) return;
+      const timestamps = result.timestamp || [];
+      const quote = result.indicators?.quote?.[0] || {};
+      const bars = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = quote.open?.[i];
+        const h = quote.high?.[i];
+        const l = quote.low?.[i];
+        const c = quote.close?.[i];
+        const v = quote.volume?.[i] ?? 0;
+        if (o != null && h != null && l != null && c != null) {
+          bars.push({ ts: timestamps[i] * 1000, open: o, high: h, low: l, close: c, volume: v });
+        }
+      }
+      if (bars.length > 0) {
+        this.assets[targetSymbol].candles1h = bars.slice(-48);
+      }
+    } catch {
+      // ignore
     }
   }
 

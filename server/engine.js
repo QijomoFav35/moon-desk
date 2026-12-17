@@ -96,7 +96,8 @@ const ASSET_PROFILES = {
 };
 
 export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 100) {
-  const { symbol, price, candles, orderbook, whales, marketState, fundingRate } = assetData;
+  const { symbol, price, candles, candles1h, orderbook, whales, marketState, fundingRate } =
+    assetData;
   const profile = ASSET_PROFILES[symbol] || ASSET_PROFILES.BTC;
 
   if (!price || !candles || candles.length < 15) {
@@ -205,7 +206,40 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     }
   }
 
-  // 6. Funding rate crowding check (for crypto)
+  // 6. Higher-timeframe (1h) trend confluence (up to ±16)
+  let htfTrend = 'NEUTRAL';
+  if (candles1h && candles1h.length >= 21) {
+    const closes1h = candles1h.map((c) => c.close);
+    const ema9_1h = calcEMA(closes1h, 9);
+    const ema21_1h = calcEMA(closes1h, 21);
+    const lastEma9_1h = ema9_1h[ema9_1h.length - 1];
+    const lastEma21_1h = ema21_1h[ema21_1h.length - 1];
+    if (lastEma9_1h > lastEma21_1h && price > lastEma21_1h) {
+      htfTrend = 'BULLISH';
+    } else if (lastEma9_1h < lastEma21_1h && price < lastEma21_1h) {
+      htfTrend = 'BEARISH';
+    }
+  }
+
+  if (htfTrend === 'BULLISH') {
+    if (rawScore > 0) {
+      rawScore += 15;
+      reasons.push('Aligned with 1h uptrend');
+    } else if (rawScore < 0) {
+      rawScore += 10; // dampen counter-trend short confidence
+      risks.push('Counter-trend short against 1h uptrend');
+    }
+  } else if (htfTrend === 'BEARISH') {
+    if (rawScore < 0) {
+      rawScore -= 15;
+      reasons.push('Aligned with 1h downtrend');
+    } else if (rawScore > 0) {
+      rawScore -= 10; // dampen counter-trend long confidence
+      risks.push('Counter-trend long against 1h downtrend');
+    }
+  }
+
+  // 7. Funding rate crowding check (for crypto)
   if (typeof fundingRate === 'number') {
     if (fundingRate > 0.0004) {
       risks.push(`Elevated positive funding (${(fundingRate * 100).toFixed(3)}%) — crowded longs`);
@@ -293,6 +327,7 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
       rsi,
       atr,
       atrPct: Number(atrPct.toFixed(3)),
+      htfTrend,
       obImbalance: Number((obImbalance * 100).toFixed(1)),
       whaleBuyUsd: Math.round(whaleBuyUsd),
       whaleSellUsd: Math.round(whaleSellUsd),

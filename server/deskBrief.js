@@ -26,6 +26,7 @@ function buildContextPrompt(asset, opp, setup, globalSentiment) {
       vwapDiffPct: ind.vwapDiffPct,
       rsi14: ind.rsi,
       atr5mPct: ind.atrPct,
+      htf1hTrend: ind.htfTrend,
     },
     microstructure: {
       orderbookSource: asset.orderbook?.source,

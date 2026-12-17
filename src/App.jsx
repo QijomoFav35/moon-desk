@@ -1,14 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, BellOff, X } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import WhaleAndBook from './components/WhaleAndBook';
 import SetupPanel from './components/SetupPanel';
 import DeskBriefPanel from './components/DeskBriefPanel';
 import NewsFeed from './components/NewsFeed';
 import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
-import { calculatePosition, fmtPrice } from './utils/format';
+import { calculatePosition, fmtCompactUsd, fmtPrice } from './utils/format';
+import {
+  fireBrowserNotification,
+  playDeskChime,
+  requestAlertPermission,
+} from './utils/alerts';
 
 const TICKER_ORDER = ['NVDA', 'TSLA', 'SOL', 'BTC', 'XAU/USD'];
 const JOURNAL_STORAGE_KEY = 'moon_trade_desk_paper_trades_v1';
+const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
 export default function App() {
   const [snapshot, setSnapshot] = useState(null);
@@ -16,7 +23,14 @@ export default function App() {
   const [selectedSymbol, setSelectedSymbol] = useState('BTC');
   const [wager, setWager] = useState(100);
   const [leverageOverride, setLeverageOverride] = useState(null);
+  const [targetOverride, setTargetOverride] = useState(null);
+  const [stopOverride, setStopOverride] = useState(null);
+  const [alertsEnabled, setAlertsEnabled] = useState(false);
+  const [activeAlert, setActiveAlert] = useState(null);
   const [nyClock, setNyClock] = useState('');
+  const lastAlertTsRef = useRef({});
+  const seenWhaleIdsRef = useRef(new Set());
+
   const [trades, setTrades] = useState(() => {
     try {
       const saved = localStorage.getItem(JOURNAL_STORAGE_KEY);
@@ -95,6 +109,48 @@ export default function App() {
     };
   }, []);
 
+  // High-conviction & whale alert watcher
+  useEffect(() => {
+    if (!alertsEnabled || !snapshot?.opportunities || !snapshot?.assets) return;
+    const now = Date.now();
+
+    for (const sym of TICKER_ORDER) {
+      const opp = snapshot.opportunities[sym];
+      const asset = snapshot.assets[sym];
+      if (!opp || !asset) continue;
+
+      // 1. High-conviction directional setup (>= 65%)
+      if (opp.direction !== 'STAND_ASIDE' && opp.confidence >= 65) {
+        const key = `sig:${sym}:${opp.direction}`;
+        if (!lastAlertTsRef.current[key] || now - lastAlertTsRef.current[key] > ALERT_COOLDOWN_MS) {
+          lastAlertTsRef.current[key] = now;
+          const msg = `${sym} ${opp.direction} signal (${opp.confidence}% confidence) @ ${fmtPrice(asset.price)}`;
+          playDeskChime('signal');
+          fireBrowserNotification(`Moon Desk: ${sym} ${opp.direction}`, msg);
+          setActiveAlert({ sym, msg, ts: now });
+          break;
+        }
+      }
+
+      // 2. Major fresh whale print
+      const latestWhale = asset.whales?.[0];
+      if (latestWhale && !seenWhaleIdsRef.current.has(latestWhale.id)) {
+        seenWhaleIdsRef.current.add(latestWhale.id);
+        const isMajor =
+          (sym === 'BTC' && latestWhale.usdValue >= 150000) ||
+          (sym === 'SOL' && latestWhale.usdValue >= 50000);
+        if (isMajor && now - latestWhale.ts < 60000) {
+          const msg = `${sym} ${latestWhale.side} whale print ${fmtCompactUsd(latestWhale.usdValue)} @ ${fmtPrice(latestWhale.price)}`;
+          playDeskChime('whale');
+          fireBrowserNotification(`Moon Desk Whale: ${sym}`, msg);
+          setActiveAlert({ sym, msg, ts: now });
+          break;
+        }
+      }
+    }
+  }, [alertsEnabled, snapshot]);
+
+  // Auto-settle open paper trades on TP, SL, or Bust
   useEffect(() => {
     if (!snapshot?.assets) return;
     setTrades((prev) => {
@@ -142,19 +198,39 @@ export default function App() {
         ? currentOpp.previewDirection
         : currentOpp.direction;
     const lev = leverageOverride ?? currentOpp.setup.leverage;
+    const targetPct = targetOverride ?? currentOpp.setup.targetMovePct;
+    const stopPct = stopOverride ?? currentOpp.setup.stopMovePct;
     return calculatePosition({
       entryPrice: currentAsset.price,
       direction: dir,
       wagerUsd: wager,
       leverage: lev,
-      stopMovePct: currentOpp.setup.stopMovePct,
-      targetMovePct: currentOpp.setup.targetMovePct,
+      stopMovePct: stopPct,
+      targetMovePct: targetPct,
     });
-  }, [currentAsset?.price, currentOpp, wager, leverageOverride]);
+  }, [currentAsset?.price, currentOpp, wager, leverageOverride, targetOverride, stopOverride]);
 
   const handleSelectSymbol = (sym) => {
     setSelectedSymbol(sym);
     setLeverageOverride(null);
+    setTargetOverride(null);
+    setStopOverride(null);
+  };
+
+  const handleToggleAlerts = async () => {
+    if (!alertsEnabled) {
+      await requestAlertPermission();
+      // Seed seen whales so enabling doesn't fire historical prints
+      if (snapshot?.assets) {
+        for (const a of Object.values(snapshot.assets)) {
+          for (const w of a.whales || []) seenWhaleIdsRef.current.add(w.id);
+        }
+      }
+      playDeskChime('signal');
+      setAlertsEnabled(true);
+    } else {
+      setAlertsEnabled(false);
+    }
   };
 
   const handleLogPaperTrade = () => {
@@ -224,6 +300,24 @@ export default function App() {
               </strong>
             </span>
           )}
+          <button
+            type="button"
+            className={`btn-sm ${alertsEnabled ? 'alert-active' : ''}`}
+            onClick={handleToggleAlerts}
+            title="Chime and notify on >=65% signals or major whale prints"
+          >
+            {alertsEnabled ? (
+              <>
+                <Bell size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
+                Alerts On
+              </>
+            ) : (
+              <>
+                <BellOff size={12} style={{ marginRight: 5, verticalAlign: -1 }} />
+                Alerts Off
+              </>
+            )}
+          </button>
           <span className="meta-item">
             <span className={`pulse-dot ${wsConnected ? '' : 'offline'}`} />
             {wsConnected
@@ -232,6 +326,26 @@ export default function App() {
           </span>
         </div>
       </header>
+
+      {activeAlert && (
+        <div className="alert-banner mono">
+          <button
+            type="button"
+            className="alert-link"
+            onClick={() => handleSelectSymbol(activeAlert.sym)}
+          >
+            ALERT: {activeAlert.msg}
+          </button>
+          <button
+            type="button"
+            className="btn-sm"
+            style={{ border: 'none', padding: 2 }}
+            onClick={() => setActiveAlert(null)}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
 
       <section className="ticker-strip">
         {TICKER_ORDER.map((sym) => {
@@ -300,6 +414,10 @@ export default function App() {
               setWager={setWager}
               leverageOverride={leverageOverride}
               setLeverageOverride={setLeverageOverride}
+              targetOverride={targetOverride}
+              setTargetOverride={setTargetOverride}
+              stopOverride={stopOverride}
+              setStopOverride={setStopOverride}
               activeSetup={activeSetup}
               onLogPaperTrade={handleLogPaperTrade}
             />

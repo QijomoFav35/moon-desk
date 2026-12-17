@@ -845,3 +845,78 @@ body,
 .spin {
   animation: spin 1s linear infinite;
 }
+
+.alert-active {
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.alert-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 20px;
+  background: var(--amber-bg);
+  border-bottom: 1px solid rgba(229, 169, 59, 0.35);
+  color: #f3c978;
+  font-size: 12px;
+}
+
+.alert-link {
+  background: none;
+  border: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.alert-link:hover {
+  text-decoration: underline;
+}
+
+.journal-analytics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  padding: 10px 0 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+
+.equity-curve-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 260px;
+  flex: 1;
+  max-width: 440px;
+}
+
+.equity-svg {
+  width: 100%;
+  height: 58px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.ticker-breakdown {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.breakdown-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 11.5px;
+}

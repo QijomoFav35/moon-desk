@@ -1,5 +1,5 @@
-import React from 'react';
-import { BookOpen, Trash2 } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { BookOpen, Download, Trash2 } from 'lucide-react';
 import { estimateRoiFeePct, fmtPrice, fmtTime, fmtUsd } from '../utils/format';
 
 export function computeLivePaperPnl(trade, livePrice) {
@@ -20,12 +20,116 @@ export function computeLivePaperPnl(trade, livePrice) {
   return { netPnl: Number((grossPnl - openFee).toFixed(2)), movePct: signedMovePct };
 }
 
+function EquityCurve({ closedTrades }) {
+  const points = useMemo(() => {
+    const ordered = [...closedTrades].reverse();
+    let equity = 0;
+    const pts = [0];
+    for (const t of ordered) {
+      equity = Number((equity + (t.realizedNetPnl || 0)).toFixed(2));
+      pts.push(equity);
+    }
+    return pts;
+  }, [closedTrades]);
+
+  if (points.length < 2) return null;
+
+  const w = 420;
+  const h = 64;
+  const pad = 6;
+  const min = Math.min(0, ...points);
+  const max = Math.max(0, ...points);
+  const span = max - min || 1;
+  const yFor = (v) => pad + ((max - v) / span) * (h - pad * 2);
+  const xFor = (i) => pad + (i / (points.length - 1)) * (w - pad * 2);
+
+  const pathD = points
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${xFor(i).toFixed(1)} ${yFor(v).toFixed(1)}`)
+    .join(' ');
+  const lastVal = points[points.length - 1];
+  const stroke = lastVal >= 0 ? '#14b89a' : '#f23645';
+  const zeroY = yFor(0);
+
+  return (
+    <div className="equity-curve-box">
+      <span className="metric-label">Cumulative Net Equity</span>
+      <svg viewBox={`0 0 ${w} ${h}`} className="equity-svg" preserveAspectRatio="none">
+        <line
+          x1={pad}
+          y1={zeroY}
+          x2={w - pad}
+          y2={zeroY}
+          stroke="#2e3440"
+          strokeDasharray="3 3"
+          strokeWidth="1"
+        />
+        <path d={pathD} fill="none" stroke={stroke} strokeWidth="1.75" />
+      </svg>
+    </div>
+  );
+}
+
 export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrades }) {
   const closed = trades.filter((t) => t.status !== 'OPEN');
   const wins = closed.filter((t) => (t.realizedNetPnl ?? 0) > 0);
-  const winRate = closed.length > 0 ? `${((wins.length / closed.length) * 100).toFixed(1)}%` : '—';
+  const winRate =
+    closed.length > 0 ? `${((wins.length / closed.length) * 100).toFixed(1)}%` : '—';
   const totalRealized = closed.reduce((s, t) => s + (t.realizedNetPnl || 0), 0);
   const expectancy = closed.length > 0 ? totalRealized / closed.length : 0;
+
+  const tickerBreakdown = useMemo(() => {
+    const map = {};
+    for (const t of closed) {
+      if (!map[t.symbol]) map[t.symbol] = { wins: 0, losses: 0, pnl: 0 };
+      const pnl = t.realizedNetPnl || 0;
+      if (pnl > 0) map[t.symbol].wins += 1;
+      else map[t.symbol].losses += 1;
+      map[t.symbol].pnl += pnl;
+    }
+    return Object.entries(map);
+  }, [closed]);
+
+  const handleExportCsv = () => {
+    if (!trades.length) return;
+    const headers = [
+      'OpenedAt',
+      'ClosedAt',
+      'Ticker',
+      'Direction',
+      'WagerUSD',
+      'Leverage',
+      'EntryPrice',
+      'ExitPrice',
+      'AutoProfitPrice',
+      'AutoLossPrice',
+      'BustPrice',
+      'NetPnlUSD',
+      'Status',
+    ];
+    const rows = trades.map((t) => [
+      new Date(t.openedAt).toISOString(),
+      t.closedAt ? new Date(t.closedAt).toISOString() : '',
+      t.symbol,
+      t.direction,
+      t.wagerUsd,
+      t.leverage,
+      t.entryPrice,
+      t.exitPrice ?? '',
+      t.autoProfitPrice,
+      t.autoLossPrice,
+      t.bustPrice,
+      t.realizedNetPnl ?? '',
+      t.status,
+    ]);
+    const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `moon-desk-journal-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <section className="journal-wrap">
@@ -53,13 +157,40 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
             </strong>
           </span>
           {trades.length > 0 && (
-            <button type="button" className="btn-sm" onClick={onClearTrades}>
-              <Trash2 size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
-              Clear
-            </button>
+            <>
+              <button type="button" className="btn-sm" onClick={handleExportCsv}>
+                <Download size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
+                Export CSV
+              </button>
+              <button type="button" className="btn-sm" onClick={onClearTrades}>
+                <Trash2 size={11} style={{ marginRight: 4, verticalAlign: -1 }} />
+                Clear
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {(closed.length >= 2 || tickerBreakdown.length > 0) && (
+        <div className="journal-analytics">
+          <EquityCurve closedTrades={closed} />
+          {tickerBreakdown.length > 0 && (
+            <div className="ticker-breakdown mono">
+              {tickerBreakdown.map(([sym, stats]) => (
+                <div className="breakdown-chip" key={sym}>
+                  <strong>{sym}</strong>
+                  <span className="text-muted">
+                    {stats.wins}W/{stats.losses}L
+                  </span>
+                  <span className={stats.pnl >= 0 ? 'text-bull' : 'text-bear'}>
+                    {fmtUsd(stats.pnl, true)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {trades.length === 0 ? (
         <div className="empty-state">

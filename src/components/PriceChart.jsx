@@ -33,6 +33,7 @@ const TF_OPTIONS = [
   { key: '5m', group: 1 },
   { key: '15m', group: 3 },
   { key: '30m', group: 6 },
+  { key: '1h', group: 0 },
 ];
 
 export default function PriceChart({ asset, opportunity, customSetup }) {
@@ -41,9 +42,12 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
   const [hoverIdx, setHoverIdx] = useState(null);
 
   const candles = useMemo(() => {
+    if (timeframe === '1h' && asset?.candles1h?.length) {
+      return asset.candles1h.slice(-48);
+    }
     const tf = TF_OPTIONS.find((t) => t.key === timeframe) || TF_OPTIONS[0];
     return aggregateCandles(asset?.candles || [], tf.group).slice(-60);
-  }, [asset?.candles, timeframe]);
+  }, [asset?.candles, asset?.candles1h, timeframe]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -411,17 +415,21 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
           </span>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Bias</span>
+          <span className="metric-label">1h Trend</span>
           <span
             className={`metric-val ${
-              opportunity?.sentimentScore >= 57
+              ind.htfTrend === 'BULLISH'
                 ? 'text-bull'
-                : opportunity?.sentimentScore <= 43
+                : ind.htfTrend === 'BEARISH'
                 ? 'text-bear'
                 : 'text-muted'
             }`}
           >
-            {opportunity?.sentimentLabel || '—'} ({opportunity?.sentimentScore ?? 50})
+            {ind.htfTrend === 'BULLISH'
+              ? 'Uptrend'
+              : ind.htfTrend === 'BEARISH'
+              ? 'Downtrend'
+              : 'Neutral'}
           </span>
         </div>
         <div className="metric-cell">

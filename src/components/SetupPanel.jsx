@@ -19,6 +19,10 @@ export default function SetupPanel({
   setWager,
   leverageOverride,
   setLeverageOverride,
+  targetOverride,
+  setTargetOverride,
+  stopOverride,
+  setStopOverride,
   activeSetup,
   onLogPaperTrade,
 }) {
@@ -38,6 +42,12 @@ export default function SetupPanel({
   const recommendedLev = opportunity.setup?.leverage ?? 15;
   const currentLev = leverageOverride ?? recommendedLev;
   const levTooHigh = currentLev > recommendedLev * 1.5;
+
+  const defaultTarget = opportunity.setup?.targetMovePct ?? 1.5;
+  const defaultStop = opportunity.setup?.stopMovePct ?? 0.6;
+  const currentTarget = targetOverride ?? defaultTarget;
+  const currentStop = stopOverride ?? defaultStop;
+  const hasCustomLevels = targetOverride !== null || stopOverride !== null;
 
   return (
     <div className="section-block">
@@ -145,6 +155,56 @@ export default function SetupPanel({
         ))}
       </div>
 
+      {/* Editable Target % and Stop % (moves live chart lines + recalculates ROI fee) */}
+      <div className="controls-row" style={{ marginBottom: 12 }}>
+        <div className="field">
+          <label>
+            <span>Target (%)</span>
+            <span className="mono text-bull">TP</span>
+          </label>
+          <input
+            type="number"
+            min={0.1}
+            max={25}
+            step={0.1}
+            value={currentTarget}
+            onChange={(e) =>
+              setTargetOverride(Math.max(0.1, Math.min(25, Number(e.target.value) || 0.1)))
+            }
+          />
+        </div>
+        <div className="field">
+          <label>
+            <span>Stop (%)</span>
+            {hasCustomLevels ? (
+              <button
+                type="button"
+                className="btn-sm"
+                style={{ padding: '0 6px', fontSize: 10 }}
+                onClick={() => {
+                  setTargetOverride(null);
+                  setStopOverride(null);
+                }}
+              >
+                Reset ATR
+              </button>
+            ) : (
+              <span className="mono text-bear">SL</span>
+            )}
+          </label>
+          <input
+            type="number"
+            min={0.1}
+            max={20}
+            step={0.05}
+            value={currentStop}
+            onChange={(e) =>
+              setStopOverride(Math.max(0.05, Math.min(20, Number(e.target.value) || 0.1)))
+            }
+          />
+        </div>
+      </div>
+
       {levTooHigh && (
         <div className="guardrail-strip">
           <ShieldAlert size={14} style={{ flexShrink: 0, marginTop: 1 }} />
@@ -181,9 +241,7 @@ export default function SetupPanel({
           <span className="text-muted">
             Moon Fees (1% open + {activeSetup.roiFeePct}% ROI)
           </span>
-          <span>
-            -{fmtUsd(activeSetup.openFeeUsd + activeSetup.roiFeeUsd)}
-          </span>
+          <span>-{fmtUsd(activeSetup.openFeeUsd + activeSetup.roiFeeUsd)}</span>
         </div>
         <div className="kv-line strong">
           <span>Net Win / Net Loss</span>
