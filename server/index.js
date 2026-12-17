@@ -30,7 +30,13 @@ function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
   const opportunities = {};
   for (const [sym, data] of Object.entries(snap.assets)) {
-    opportunities[sym] = evaluateAssetOpportunity(data, snap.globalSentiment, wagerUsd);
+    opportunities[sym] = evaluateAssetOpportunity(
+      data,
+      snap.globalSentiment,
+      wagerUsd,
+      snap.benchmarks,
+      snap.assets
+    );
   }
   return {
     ts: snap.ts,
@@ -39,6 +45,7 @@ function buildFullPayload(wagerUsd = 100) {
     telegram: telegram.getStatus(),
     marketRadar: radar.getLatest(),
     globalSentiment: snap.globalSentiment,
+    benchmarks: snap.benchmarks,
     assets: snap.assets,
     opportunities,
   };
@@ -118,7 +125,13 @@ app.post('/api/desk-brief', async (req, res) => {
       return res.status(404).json({ error: `Live data for ${symbol} is not ready yet.` });
     }
 
-    const opp = evaluateAssetOpportunity(asset, snap.globalSentiment, Number(wagerUsd) || 100);
+    const opp = evaluateAssetOpportunity(
+      asset,
+      snap.globalSentiment,
+      Number(wagerUsd) || 100,
+      snap.benchmarks,
+      snap.assets
+    );
     let setup = opp.setup;
     if (leverage && setup) {
       setup = calculatePosition({

@@ -128,10 +128,19 @@ const ASSET_PROFILES = {
   },
 };
 
-export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 100) {
+export function evaluateAssetOpportunity(
+  assetData,
+  globalSentiment,
+  wagerUsd = 100,
+  benchmarks = {},
+  allAssets = {}
+) {
   const {
     symbol,
     price,
+    prevClose,
+    orbHigh,
+    orbLow,
     candles,
     candles1h,
     orderbook,
@@ -333,6 +342,95 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
   const sharpDelta4hUsd = hl.sharpNetDelta4hUsd || 0;
   const oiDelta1hUsd = hl.oiDelta1hUsd || 0;
   const hlBasisPct = hl.basisPct ?? 0;
+  const hlFundingAnn = hl.fundingAnnPct ?? 0;
+
+  // 1h asset return for Relative Strength & OI×Price Quadrant
+  const c1hAgo = candles.length >= 13 ? candles[candles.length - 13].close : candles[0].close;
+  const assetRet1h = c1hAgo > 0 ? Number((((price - c1hAgo) / c1hAgo) * 100).toFixed(2)) : 0;
+
+  // True Relative Strength (RS/RW) vs Macro Benchmark
+  let rsBenchmark = 'QQQ';
+  let rsAlpha1h = 0;
+  let benchmarkHeadwind = false;
+  const qqq = benchmarks?.QQQ;
+  const dxy = benchmarks?.DXY;
+
+  if (symbol === 'NVDA' || symbol === 'TSLA') {
+    rsBenchmark = 'QQQ';
+    rsAlpha1h = Number((assetRet1h - (qqq?.ret1h || 0)).toFixed(2));
+  } else if (symbol === 'SOL') {
+    rsBenchmark = 'BTC';
+    const btcCandles = allAssets?.BTC?.candles || [];
+    const btcNow = allAssets?.BTC?.price || 0;
+    const btc1h = btcCandles.length >= 13 ? btcCandles[btcCandles.length - 13].close : btcNow;
+    const btcRet1h = btc1h > 0 ? ((btcNow - btc1h) / btc1h) * 100 : 0;
+    rsAlpha1h = Number((assetRet1h - btcRet1h).toFixed(2));
+  } else if (symbol === 'XAU/USD') {
+    rsBenchmark = 'DXY (inv)';
+    // Inverse: falling DXY is a bullish tailwind for Gold
+    rsAlpha1h = Number((assetRet1h + (dxy?.ret1h || 0)).toFixed(2));
+  } else {
+    rsBenchmark = 'QQQ';
+    rsAlpha1h = Number((assetRet1h - (qqq?.ret1h || 0)).toFixed(2));
+  }
+
+  // 4-Quadrant OI × Price Regime Classifier
+  const oiDelta1hPct =
+    hl.oiUsd && hl.oiUsd > 0 ? Number(((oiDelta1hUsd / hl.oiUsd) * 100).toFixed(2)) : 0;
+  let oiRegime = 'BALANCED';
+  let oiRegimeLabel = 'Balanced';
+  if (Math.abs(assetRet1h) <= 0.35 && oiDelta1hPct >= 1.2) {
+    oiRegime = 'COILED_BUILDUP';
+    oiRegimeLabel = 'Coiled Build-Up';
+    reasons.push(`Perp OI surging (+${oiDelta1hPct}% in 1h) on flat price — coiled catalyst build-up`);
+  } else if (assetRet1h > 0.25 && oiDelta1hPct > 0.2) {
+    oiRegime = 'FRESH_LONGS';
+    oiRegimeLabel = 'Fresh Longs';
+  } else if (assetRet1h > 0.3 && oiDelta1hPct < -0.25) {
+    oiRegime = 'SHORT_COVERING';
+    oiRegimeLabel = 'Short Covering';
+    risks.push('Price rising while Perp OI falls — short-covering rally (avoid chasing longs)');
+  } else if (assetRet1h < -0.25 && oiDelta1hPct > 0.2) {
+    oiRegime = 'FRESH_SHORTS';
+    oiRegimeLabel = 'Fresh Shorts';
+  } else if (assetRet1h < -0.3 && oiDelta1hPct < -0.25) {
+    oiRegime = 'LONG_LIQUIDATION';
+    oiRegimeLabel = 'Long Washout';
+  }
+
+  // Funding Rate Squeeze Detector
+  let fundingSqueeze = null;
+  if (hlFundingAnn >= 35 && (vwapDiffPct < 0 || rsi > 70)) {
+    fundingSqueeze = 'LONG_SQUEEZE_RISK';
+    risks.push(`Extreme positive funding (${hlFundingAnn}% ann.) — crowded longs at squeeze risk`);
+  } else if (hlFundingAnn <= -20 && (vwapDiffPct > 0 || rsi < 30)) {
+    fundingSqueeze = 'SHORT_SQUEEZE_RISK';
+    reasons.push(`Negative funding (${hlFundingAnn}% ann.) while holding bid — short-squeeze fuel`);
+  }
+
+  // 30-min Opening Range (ORB) state for Equities
+  let orbState = null;
+  if (orbHigh && orbLow) {
+    if (price > orbHigh) {
+      orbState = 'ABOVE_ORB';
+      rawScore += 12;
+      reasons.push(`Trading above 30m Opening Range High ($${orbHigh.toFixed(2)})`);
+    } else if (price < orbLow) {
+      orbState = 'BELOW_ORB';
+      rawScore -= 12;
+      reasons.push(`Trading below 30m Opening Range Low ($${orbLow.toFixed(2)})`);
+    } else {
+      orbState = 'INSIDE_ORB';
+    }
+  }
+
+  if (rsAlpha1h >= 0.35) {
+    rawScore += 12;
+    reasons.push(`Strong Relative Strength (+${rsAlpha1h}% vs ${rsBenchmark} 1h)`);
+  } else if (rsAlpha1h <= -0.35) {
+    rawScore -= 12;
+    reasons.push(`Relative Weakness (${rsAlpha1h}% vs ${rsBenchmark} 1h)`);
+  }
 
   if (sharpTotalUsd >= 100000) {
     if (sharpLeanPct >= 20) {
@@ -423,8 +521,31 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
     risks.push(`Cross-venue price divergence (${venueDivergencePct}% vs Kraken) — possible single-venue wick`);
   }
 
+  // Benchmark headwind & Short-Covering exhaustion checks
+  if (symbol === 'NVDA' || symbol === 'TSLA') {
+    if (isUpBias && qqq?.trend === 'BEARISH' && rsAlpha1h < 0.25) benchmarkHeadwind = true;
+    if (!isUpBias && qqq?.trend === 'BULLISH' && rsAlpha1h > -0.25) benchmarkHeadwind = true;
+  } else if (symbol === 'SOL') {
+    const btcCandles = allAssets?.BTC?.candles || [];
+    const btcNow = allAssets?.BTC?.price || 0;
+    const btc1h = btcCandles.length >= 13 ? btcCandles[btcCandles.length - 13].close : btcNow;
+    const btcRet1h = btc1h > 0 ? ((btcNow - btc1h) / btc1h) * 100 : 0;
+    if (isUpBias && btcRet1h < -0.8 && rsAlpha1h < 0.3) benchmarkHeadwind = true;
+    if (!isUpBias && btcRet1h > 0.8 && rsAlpha1h > -0.3) benchmarkHeadwind = true;
+  }
+  const chasingExhaustion = isUpBias && oiRegime === 'SHORT_COVERING';
+  if (benchmarkHeadwind) {
+    risks.push(`Fighting ${rsBenchmark} macro benchmark without relative strength`);
+  }
+
   const integrityPass =
-    !washChurnDetected && !obSpoofSuspected && !absorptionTrap && !retraceFailed && !venueDivergenceHigh;
+    !washChurnDetected &&
+    !obSpoofSuspected &&
+    !absorptionTrap &&
+    !retraceFailed &&
+    !venueDivergenceHigh &&
+    !benchmarkHeadwind &&
+    !chasingExhaustion;
 
   // 4D + Integrity Custom Strategy Gate Evaluation
   const htfPass =
@@ -482,7 +603,24 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
       (!isUpBias && (hlBasisPct <= 0 || oiDelta1hUsd >= 0));
   }
 
-  // Overnight / Off-Hours Sharp Lean Watch (does NOT fire a trade call while market is closed)
+  // Overnight Gap Classifier + Sharp Lean Watch (does NOT fire a trade call while market is closed)
+  const overnightGapPct =
+    isStockClosed && prevClose > 0 && hl.markPx > 0
+      ? Number((((hl.markPx - prevClose) / prevClose) * 100).toFixed(2))
+      : null;
+
+  let overnightGapType = null;
+  if (overnightGapPct != null) {
+    const gapSameAsSharps =
+      (overnightGapPct > 0 && sharpLeanPct >= 20) ||
+      (overnightGapPct < 0 && sharpLeanPct <= -20);
+    if (Math.abs(overnightGapPct) >= 1.5 && gapSameAsSharps) {
+      overnightGapType = 'GAP_CONTINUATION';
+    } else if (Math.abs(overnightGapPct) >= 0.4 && Math.abs(overnightGapPct) < 1.2 && !gapSameAsSharps) {
+      overnightGapType = 'NOISE_GAP_FADE';
+    }
+  }
+
   let overnightSharpLean = null;
   if (isStockClosed && sharpTotalUsd >= 250000 && Math.abs(sharpLeanPct) >= 25) {
     overnightSharpLean = {
@@ -491,6 +629,8 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
       netUsd: hl.sharpNetUsd,
       delta4hUsd: sharpDelta4hUsd,
       oiUsd: hl.oiUsd,
+      overnightGapPct,
+      overnightGapType,
     };
   }
 
@@ -545,6 +685,18 @@ export function evaluateAssetOpportunity(assetData, globalSentiment, wagerUsd = 
       barRvol,
       bodyRatio,
       htfTrend,
+      assetRet1h,
+      rsBenchmark,
+      rsAlpha1h,
+      oiRegime,
+      oiRegimeLabel,
+      oiDelta1hPct,
+      fundingSqueeze,
+      orbHigh,
+      orbLow,
+      orbState,
+      overnightGapPct,
+      overnightGapType,
       obImbalance: Number((obImbalance * 100).toFixed(1)),
       obPersistenceRatio,
       venueDivergencePct,

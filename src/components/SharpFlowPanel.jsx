@@ -11,6 +11,16 @@ export default function SharpFlowPanel({ asset, opportunity }) {
     totalSharpUsd > 0 ? Math.round((hl.sharpLongUsd / totalSharpUsd) * 100) : 50;
   const shortPct = 100 - longPct;
   const overnight = opportunity?.overnightSharpLean;
+  const ind = opportunity?.indicators || {};
+
+  const regimeClass =
+    ind.oiRegime === 'COILED_BUILDUP' || ind.oiRegime === 'SHORT_COVERING'
+      ? 'badge-amber'
+      : ind.oiRegime === 'FRESH_LONGS'
+      ? 'badge-bull'
+      : ind.oiRegime === 'FRESH_SHORTS'
+      ? 'badge-bear'
+      : 'badge-neutral';
 
   return (
     <div className="section-block">
@@ -18,11 +28,21 @@ export default function SharpFlowPanel({ asset, opportunity }) {
         <div className="section-title">
           <Crosshair size={14} className="text-amber" /> Hyperliquid Sharps &amp; Perp OI
           <span className="badge badge-neutral mono">{hl.coin}</span>
+          {ind.oiRegimeLabel && (
+            <span className={`badge ${regimeClass}`}>{ind.oiRegimeLabel}</span>
+          )}
+          {ind.fundingSqueeze && (
+            <span className="badge badge-amber">
+              {ind.fundingSqueeze === 'LONG_SQUEEZE_RISK' ? 'Long Squeeze Risk' : 'Short Squeeze Fuel'}
+            </span>
+          )}
         </div>
         <span className="section-sub mono">
-          {hl.sharpsScanned > 0
-            ? `${hl.sharpsScanned} top wallets tracked`
-            : 'Scanning sharp wallets...'}
+          {ind.rsBenchmark
+            ? `RS 1h: ${ind.rsAlpha1h >= 0 ? '+' : ''}${ind.rsAlpha1h ?? 0}% vs ${ind.rsBenchmark}`
+            : hl.sharpsScanned > 0
+            ? `${hl.sharpsScanned} sharps`
+            : 'Scanning...'}
         </span>
       </div>
 
@@ -31,8 +51,14 @@ export default function SharpFlowPanel({ asset, opportunity }) {
           <span>
             <strong>OVERNIGHT SHARP LEAN ({asset.symbol}):</strong> Top Hyperliquid traders
             leaning <strong>{overnight.side}</strong> ({overnight.leanPct > 0 ? '+' : ''}
-            {overnight.leanPct.toFixed(0)}%, net {fmtCompactUsd(overnight.netUsd)}). Watch for
-            9:30 AM ET open continuation — do not trade off-hours oracle on Moon.com.
+            {overnight.leanPct.toFixed(0)}%, net {fmtCompactUsd(overnight.netUsd)}
+            {overnight.overnightGapPct != null
+              ? `, perp gap ${overnight.overnightGapPct >= 0 ? '+' : ''}${overnight.overnightGapPct}%`
+              : ''}
+            {overnight.overnightGapType === 'GAP_CONTINUATION'
+              ? ' — Gap-Continuation Watch'
+              : ''}
+            ). Watch 9:30 AM ET open — do not trade off-hours oracle on Moon.com.
           </span>
         </div>
       )}

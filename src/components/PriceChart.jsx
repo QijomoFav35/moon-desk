@@ -238,6 +238,28 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.restore();
     }
 
+    // 30m Opening Range High/Low subtle reference lines for equities
+    for (const [orbVal, orbLbl] of [
+      [asset.orbHigh, 'ORB H'],
+      [asset.orbLow, 'ORB L'],
+    ]) {
+      if (orbVal && orbVal >= minP && orbVal <= maxP) {
+        const yO = yFor(orbVal);
+        ctx.save();
+        ctx.setLineDash([2, 4]);
+        ctx.strokeStyle = 'rgba(229, 169, 59, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, yO);
+        ctx.lineTo(w - pad.right, yO);
+        ctx.stroke();
+        ctx.fillStyle = '#e5a93b';
+        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.fillText(orbLbl, pad.left + 4, yO - 3);
+        ctx.restore();
+      }
+    }
+
     // Horizontal setup lines & non-overlapping axis badges
     for (const tag of activeTags) {
       if (tag.lineColor) {

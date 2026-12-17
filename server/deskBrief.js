@@ -27,6 +27,12 @@ function buildContextPrompt(asset, opp, setup, globalSentiment) {
       rsi14: ind.rsi,
       atr5mPct: ind.atrPct,
       htf1hTrend: ind.htfTrend,
+      relativeStrength1h: `${ind.rsAlpha1h}% vs ${ind.rsBenchmark}`,
+      oiPriceRegime: ind.oiRegimeLabel,
+      fundingSqueeze: ind.fundingSqueeze,
+      orbState: ind.orbState,
+      overnightGapPct: ind.overnightGapPct,
+      overnightGapType: ind.overnightGapType,
     },
     microstructure: {
       orderbookSource: asset.orderbook?.source,

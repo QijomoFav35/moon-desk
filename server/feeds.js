@@ -45,6 +45,10 @@ export class MarketFeedHub {
       fearGreedLabel: 'Loading',
       updatedAt: null,
     };
+    this.benchmarks = {
+      QQQ: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+      DXY: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+    };
     this.cryptoProvider = 'binance';
     this.cryptoWs = null;
     this.reconnectTimer = null;
@@ -64,6 +68,8 @@ export class MarketFeedHub {
       high24h: null,
       low24h: null,
       sessionOpen: null,
+      orbHigh: null,
+      orbLow: null,
       rvol: null,
       volume24h: null,
       marketState: assetClass === 'Crypto' ? '24/7 LIVE' : 'LOADING',
@@ -103,6 +109,7 @@ export class MarketFeedHub {
       this.fetchYahooAsset('NVDA', 'NVDA'),
       this.fetchYahooAsset('TSLA', 'TSLA'),
       this.fetchYahooAsset('GC=F', 'XAU/USD'),
+      this.fetchBenchmarks(),
       this.fetchFearGreed(),
       this.fetchAllNews(),
       this.hl.start(),
@@ -123,6 +130,7 @@ export class MarketFeedHub {
       setInterval(() => {
         this.fetchCryptoKlinesAnd24h();
         this.fetchKrakenCrossVenue();
+        this.fetchBenchmarks();
       }, 15000)
     );
 
@@ -603,6 +611,19 @@ export class MarketFeedHub {
 
       if (candles.length > 0) {
         asset.candles = candles.slice(-72);
+        // Compute 30-min Opening Range (first 6 five-minute bars of regular session) for equities
+        if (asset.assetClass === 'Stock') {
+          const regStartMs = (meta.currentTradingPeriod?.regular?.start || 0) * 1000;
+          if (regStartMs > 0) {
+            const orbBars = candles.filter(
+              (c) => c.ts >= regStartMs && c.ts < regStartMs + 30 * 60 * 1000
+            );
+            if (orbBars.length >= 2) {
+              asset.orbHigh = Math.max(...orbBars.map((c) => c.high));
+              asset.orbLow = Math.min(...orbBars.map((c) => c.low));
+            }
+          }
+        }
       }
 
       const livePrice =
@@ -853,6 +874,43 @@ export class MarketFeedHub {
     }
   }
 
+  async fetchBenchmarks() {
+    await Promise.allSettled([
+      this._fetchBenchmark('QQQ', 'QQQ'),
+      this._fetchBenchmark('DX-Y.NYB', 'DXY'),
+    ]);
+  }
+
+  async _fetchBenchmark(yahooSym, key) {
+    try {
+      const url = `${YAHOO_CHART}/${encodeURIComponent(yahooSym)}?interval=5m&range=1d`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) return;
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (!result) return;
+      const meta = result.meta || {};
+      const closes = (result.indicators?.quote?.[0]?.close || []).filter((v) => v != null);
+      const live = meta.regularMarketPrice ?? closes[closes.length - 1];
+      const prev = meta.chartPreviousClose ?? meta.previousClose ?? live;
+      if (!live) return;
+
+      const c15 = closes.length >= 4 ? closes[closes.length - 4] : live;
+      const c1h = closes.length >= 13 ? closes[closes.length - 13] : closes[0] || live;
+      const ret15m = c15 > 0 ? Number((((live - c15) / c15) * 100).toFixed(2)) : 0;
+      const ret1h = c1h > 0 ? Number((((live - c1h) / c1h) * 100).toFixed(2)) : 0;
+      const changePct = prev > 0 ? Number((((live - prev) / prev) * 100).toFixed(2)) : 0;
+
+      let trend = 'NEUTRAL';
+      if (ret1h > 0.15 && ret15m >= 0) trend = 'BULLISH';
+      else if (ret1h < -0.15 && ret15m <= 0) trend = 'BEARISH';
+
+      this.benchmarks[key] = { price: live, changePct, ret15m, ret1h, trend };
+    } catch {
+      // ignore
+    }
+  }
+
   async fetchFearGreed() {
     try {
       const res = await fetch('https://api.alternative.me/fng/?limit=1');
@@ -904,6 +962,7 @@ export class MarketFeedHub {
       ts: Date.now(),
       cryptoProvider: this.cryptoProvider,
       globalSentiment: this.globalSentiment,
+      benchmarks: this.benchmarks,
       assets: assetsWithHl,
     };
   }

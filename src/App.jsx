@@ -313,6 +313,32 @@ export default function App() {
         </div>
         <div className="header-meta mono">
           {nyClock && <span className="meta-item">NY {nyClock} ET</span>}
+          {snapshot?.benchmarks?.QQQ?.price != null && (
+            <span className="meta-item">
+              QQQ{' '}
+              <strong
+                className={
+                  snapshot.benchmarks.QQQ.changePct >= 0 ? 'text-bull' : 'text-bear'
+                }
+              >
+                {snapshot.benchmarks.QQQ.changePct >= 0 ? '+' : ''}
+                {snapshot.benchmarks.QQQ.changePct.toFixed(2)}%
+              </strong>
+            </span>
+          )}
+          {snapshot?.benchmarks?.DXY?.price != null && (
+            <span className="meta-item">
+              DXY{' '}
+              <strong
+                className={
+                  snapshot.benchmarks.DXY.changePct >= 0 ? 'text-bull' : 'text-bear'
+                }
+              >
+                {snapshot.benchmarks.DXY.changePct >= 0 ? '+' : ''}
+                {snapshot.benchmarks.DXY.changePct.toFixed(2)}%
+              </strong>
+            </span>
+          )}
           {fg?.fearGreedValue != null && (
             <span className="meta-item">
               Fear &amp; Greed{' '}
