@@ -12,6 +12,8 @@ import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
 import { MarketRadar } from './marketRadar.js';
+import { StateStore } from './store.js';
+import { logStepFailure, sanitizeError } from './safeError.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,9 +24,10 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const hub = new MarketFeedHub();
+const store = new StateStore();
+const hub = new MarketFeedHub(store);
 const telegram = new TelegramWatcher();
-const radar = new MarketRadar();
+const radar = new MarketRadar(store);
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -54,6 +57,7 @@ function buildFullPayload(wagerUsd = 100) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ...hub.getHealth(),
+    persistence: store.getMode(),
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
   });
@@ -68,8 +72,8 @@ app.post('/api/market-radar', async (_req, res) => {
     );
     res.json(out);
   } catch (err) {
-    console.error('[MarketRadar] Error:', err.message);
-    res.status(502).json({ configured: true, error: err.message });
+    const safeMsg = logStepFailure('MarketRadar', 'POST /api/market-radar', err);
+    res.status(502).json({ configured: true, error: safeMsg });
   }
 });
 
@@ -84,7 +88,7 @@ app.post('/api/telegram/test', async (_req, res) => {
     await telegram.sendTestMessage();
     res.json({ ok: true });
   } catch (err) {
-    res.status(502).json({ ok: false, error: err.message });
+    res.status(502).json({ ok: false, error: sanitizeError(err) });
   }
 });
 
@@ -155,10 +159,10 @@ app.post('/api/desk-brief', async (req, res) => {
 
     res.json(brief);
   } catch (err) {
-    console.error('[DeskBrief] Error:', err.message);
+    const safeMsg = logStepFailure('DeskBrief', 'POST /api/desk-brief', err);
     res.status(502).json({
       configured: true,
-      error: err.message || 'Desk brief request failed',
+      error: safeMsg,
     });
   }
 });

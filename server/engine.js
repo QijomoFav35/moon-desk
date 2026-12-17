@@ -64,7 +64,6 @@ function calcMedian(nums) {
   return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
 }
 
-// Per-ticker strategy profiles calibrated from fee-adjusted historical backtests
 const ASSET_PROFILES = {
   BTC: {
     assetClass: 'Crypto',
@@ -76,7 +75,6 @@ const ASSET_PROFILES = {
     rrMultiplier: 2.6,
     requiresRegularHours: false,
     alertsMuted: false,
-    backtestNote: 'Backtest: 58.8% win, PF 2.42, $37.65 max DD',
   },
   NVDA: {
     assetClass: 'Stock',
@@ -88,7 +86,6 @@ const ASSET_PROFILES = {
     rrMultiplier: 2.8,
     requiresRegularHours: true,
     alertsMuted: false,
-    backtestNote: 'Backtest: 66.7% win, PF 3.21, $30.80 max DD',
   },
   'XAU/USD': {
     assetClass: 'Commodity',
@@ -100,7 +97,6 @@ const ASSET_PROFILES = {
     rrMultiplier: 2.8,
     requiresRegularHours: false,
     alertsMuted: false,
-    backtestNote: 'Backtest: 50.0% win, PF 1.05 (strict RVOL gate)',
   },
   SOL: {
     assetClass: 'Crypto',
@@ -112,7 +108,6 @@ const ASSET_PROFILES = {
     rrMultiplier: 2.8,
     requiresRegularHours: false,
     alertsMuted: false,
-    backtestNote: 'Backtest: PF 1.01 (requires 1.6x RVOL + 1h trend)',
   },
   TSLA: {
     assetClass: 'Stock',
@@ -124,7 +119,6 @@ const ASSET_PROFILES = {
     rrMultiplier: 2.8,
     requiresRegularHours: true,
     alertsMuted: true,
-    backtestNote: 'Backtest: negative EV across all 4 regimes — auto-alerts muted',
   },
 };
 
@@ -157,7 +151,6 @@ export function evaluateAssetOpportunity(
       assetClass: profile.assetClass,
       strategyId: profile.strategyId,
       strategyName: profile.strategyName,
-      backtestNote: profile.backtestNote,
       alertEligible: false,
       filterGates: [],
       direction: 'STAND_ASIDE',
@@ -663,7 +656,6 @@ export function evaluateAssetOpportunity(
     assetClass: profile.assetClass,
     strategyId: profile.strategyId,
     strategyName: profile.strategyName,
-    backtestNote: profile.backtestNote,
     alertEligible,
     overnightSharpLean,
     filterGates,

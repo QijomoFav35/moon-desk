@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import { HyperliquidTracker } from './hyperliquidTracker.js';
+import { logStepFailure } from './safeError.js';
 
 const BINANCE_REST = 'https://api.binance.com';
 const BINANCE_FAPI = 'https://fapi.binance.com';
@@ -32,7 +33,8 @@ function calcMedian(nums) {
 }
 
 export class MarketFeedHub {
-  constructor() {
+  constructor(store = null) {
+    this.store = store;
     this.assets = {
       NVDA: this._initAsset('NVDA', 'Nvidia Corp.', 'Stock'),
       TSLA: this._initAsset('TSLA', 'Tesla Inc.', 'Stock'),
@@ -54,7 +56,7 @@ export class MarketFeedHub {
     this.reconnectTimer = null;
     this.intervals = [];
     this.startedAt = Date.now();
-    this.hl = new HyperliquidTracker();
+    this.hl = new HyperliquidTracker(store);
   }
 
   _initAsset(symbol, name, assetClass) {
@@ -411,8 +413,8 @@ export class MarketFeedHub {
           );
         }
       }
-    } catch {
-      // Cross-venue check optional
+    } catch (err) {
+      logStepFailure('FeedHub', 'fetchKrakenCrossVenue', err);
     }
   }
 
@@ -479,8 +481,8 @@ export class MarketFeedHub {
       asset.high24h = parseFloat(d.highPrice);
       asset.low24h = parseFloat(d.lowPrice);
       asset.volume24h = Math.round(parseFloat(d.quoteVolume));
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -760,8 +762,8 @@ export class MarketFeedHub {
         close: parseFloat(r[4]),
         volume: parseFloat(r[5]),
       }));
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -789,8 +791,8 @@ export class MarketFeedHub {
       if (bars.length > 0) {
         this.assets[targetSymbol].candles1h = bars.slice(-48);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -845,8 +847,8 @@ export class MarketFeedHub {
       if (items.length > 0) {
         this.assets[targetSymbol].news = items;
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -869,8 +871,8 @@ export class MarketFeedHub {
       if (items.length > 0) {
         this.assets[targetSymbol].news = items;
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -906,8 +908,8 @@ export class MarketFeedHub {
       else if (ret1h < -0.15 && ret15m <= 0) trend = 'BEARISH';
 
       this.benchmarks[key] = { price: live, changePct, ret15m, ret1h, trend };
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 
@@ -924,8 +926,8 @@ export class MarketFeedHub {
           updatedAt: Date.now(),
         };
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
     }
   }
 

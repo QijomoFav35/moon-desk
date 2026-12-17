@@ -8,7 +8,8 @@ import DeskBriefPanel from './components/DeskBriefPanel';
 import MarketRadarPanel from './components/MarketRadarPanel';
 import NewsFeed from './components/NewsFeed';
 import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
-import { calculatePosition, fmtCompactUsd, fmtPrice } from './utils/format';
+import ReceiptBanner from './components/ReceiptBanner';
+import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
 import {
   fireBrowserNotification,
   playDeskChime,
@@ -17,10 +18,18 @@ import {
 
 const TICKER_ORDER = ['NVDA', 'TSLA', 'SOL', 'BTC', 'XAU/USD'];
 const JOURNAL_STORAGE_KEY = 'moon_trade_desk_paper_trades_v1';
+const SNAPSHOT_CACHE_KEY = 'moon_desk_snapshot_cache_v1';
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
 export default function App() {
-  const [snapshot, setSnapshot] = useState(null);
+  const [snapshot, setSnapshot] = useState(() => {
+    try {
+      const cached = sessionStorage.getItem(SNAPSHOT_CACHE_KEY);
+      return cached ? JSON.parse(cached) : null;
+    } catch {
+      return null;
+    }
+  });
   const [wsConnected, setWsConnected] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState('BTC');
   const [wager, setWager] = useState(100);
@@ -29,6 +38,7 @@ export default function App() {
   const [stopOverride, setStopOverride] = useState(null);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [activeAlert, setActiveAlert] = useState(null);
+  const [receipt, setReceipt] = useState(null);
   const [tgStatus, setTgStatus] = useState(null);
   const [nyClock, setNyClock] = useState('');
   const lastAlertTsRef = useRef({});
@@ -71,6 +81,15 @@ export default function App() {
       // ignore
     }
   }, [trades]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    try {
+      sessionStorage.setItem(SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
+    } catch {
+      // ignore quota errors
+    }
+  }, [snapshot]);
 
   useEffect(() => {
     let ws;
@@ -213,7 +232,16 @@ export default function App() {
     try {
       const res = await fetch('/api/telegram/test', { method: 'POST' });
       const data = await res.json();
-      setTgStatus(data.ok ? 'Sent' : data.error || 'Failed');
+      if (data.ok) {
+        setTgStatus('Sent');
+        setReceipt({
+          title: 'Telegram Verified',
+          summary: 'Test alert delivered to your configured chat',
+          detail: '24/7 opportunity & exit monitor active',
+        });
+      } else {
+        setTgStatus(data.error || 'Failed');
+      }
     } catch {
       setTgStatus('Failed');
     }
@@ -285,6 +313,11 @@ export default function App() {
       realizedNetPnl: null,
     };
     setTrades((prev) => [newTrade, ...prev]);
+    setReceipt({
+      title: 'Paper Trade Logged',
+      summary: `${selectedSymbol} ${dir} ${fmtUsd(activeSetup.wagerUsd)} @ ${activeSetup.leverage}x`,
+      detail: `Entry ${fmtPrice(currentAsset.price)} · TP ${fmtPrice(activeSetup.autoProfitPrice)} · SL ${fmtPrice(activeSetup.autoLossPrice)}`,
+    });
   };
 
   const handleCloseTrade = (id, exitPrice, status = 'CLOSED') => {
@@ -392,6 +425,8 @@ export default function App() {
           </span>
         </div>
       </header>
+
+      <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
 
       {activeAlert && (
         <div className="alert-banner mono">

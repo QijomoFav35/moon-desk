@@ -1,3 +1,5 @@
+import { logStepFailure } from './safeError.js';
+
 const HL_INFO_URL = 'https://api.hyperliquid.xyz/info';
 const HL_LEADERBOARD_URL = 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboard';
 
@@ -28,7 +30,8 @@ async function hlPost(body) {
 }
 
 export class HyperliquidTracker {
-  constructor() {
+  constructor(store = null) {
+    this.store = store;
     this.data = {};
     this.oiHistory = {};
     this.sharpNetHistory = {};
@@ -65,31 +68,47 @@ export class HyperliquidTracker {
   }
 
   async start() {
+    // Hydrate persisted OI & sharp net history across restarts/deploys
+    if (this.store) {
+      const savedOi = await this.store.load('hl_oi_history');
+      if (savedOi && typeof savedOi === 'object') {
+        for (const sym of Object.keys(this.oiHistory)) {
+          if (Array.isArray(savedOi[sym])) this.oiHistory[sym] = savedOi[sym];
+        }
+      }
+      const savedSharp = await this.store.load('hl_sharp_net_history');
+      if (savedSharp && typeof savedSharp === 'object') {
+        for (const sym of Object.keys(this.sharpNetHistory)) {
+          if (Array.isArray(savedSharp[sym])) this.sharpNetHistory[sym] = savedSharp[sym];
+        }
+      }
+    }
+
     await this.pollMarketCtxs();
 
-    // Load sharp wallet cohort in background so startup stays instant
     this._refreshLeaderboardAndPositions().catch((err) => {
-      console.error('[Hyperliquid] Initial sharp scan error:', err.message);
+      logStepFailure('Hyperliquid', 'initial sharp scan', err);
     });
 
-    // Poll OI, funding, mark/oracle every 30s
     this.intervals.push(
       setInterval(() => {
         this.pollMarketCtxs();
       }, 30000)
     );
 
-    // Poll top sharp trader positions every 3 minutes
     this.intervals.push(
       setInterval(() => {
-        this.pollSharpPositions().catch(() => {});
+        this.pollSharpPositions().catch((err) =>
+          logStepFailure('Hyperliquid', 'pollSharpPositions', err)
+        );
       }, 3 * 60 * 1000)
     );
 
-    // Refresh sharp leaderboard cohort every 6 hours
     this.intervals.push(
       setInterval(() => {
-        this.refreshLeaderboard().catch(() => {});
+        this.refreshLeaderboard().catch((err) =>
+          logStepFailure('Hyperliquid', 'refreshLeaderboard', err)
+        );
       }, 6 * 60 * 60 * 1000)
     );
   }
@@ -110,6 +129,9 @@ export class HyperliquidTracker {
       this._pollDexCtx(null, now),
       this._pollDexCtx('xyz', now),
     ]);
+    if (this.store) {
+      await this.store.save('hl_oi_history', this.oiHistory);
+    }
   }
 
   async _pollDexCtx(dex, now) {
@@ -305,6 +327,9 @@ export class HyperliquidTracker {
     }
 
     this.lastSharpScanTs = now;
+    if (this.store) {
+      await this.store.save('hl_sharp_net_history', this.sharpNetHistory);
+    }
   }
 
   getForSymbol(sym) {

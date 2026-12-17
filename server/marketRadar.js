@@ -1,4 +1,5 @@
 import { getBriefEngineStatus } from './deskBrief.js';
+import { logStepFailure } from './safeError.js';
 
 const SCAN_INTERVAL_MS = 10 * 60 * 1000;
 const MANUAL_COOLDOWN_MS = 45 * 1000;
@@ -121,21 +122,33 @@ async function callSecondary(prompt) {
 }
 
 export class MarketRadar {
-  constructor() {
+  constructor(store = null) {
+    this.store = store;
     this.latest = null;
     this.lastRunTs = 0;
     this.running = false;
     this.intervalId = null;
   }
 
-  start(getPayloadFn, onHighUrgencyFn) {
-    // First automatic scan 35 seconds after boot (gives feeds + Hyperliquid time to hydrate)
+  async start(getPayloadFn, onHighUrgencyFn) {
+    if (this.store) {
+      const saved = await this.store.load('market_radar_latest');
+      if (saved && saved.radar) {
+        this.latest = saved;
+        this.lastRunTs = saved.scannedAt || 0;
+      }
+    }
+
     setTimeout(() => {
-      this.runScan(getPayloadFn, onHighUrgencyFn, false).catch(() => {});
+      this.runScan(getPayloadFn, onHighUrgencyFn, false).catch((err) =>
+        logStepFailure('MarketRadar', 'initial scan', err)
+      );
     }, 35000);
 
     this.intervalId = setInterval(() => {
-      this.runScan(getPayloadFn, onHighUrgencyFn, false).catch(() => {});
+      this.runScan(getPayloadFn, onHighUrgencyFn, false).catch((err) =>
+        logStepFailure('MarketRadar', 'scheduled scan', err)
+      );
     }, SCAN_INTERVAL_MS);
   }
 
@@ -185,6 +198,9 @@ export class MarketRadar {
         scannedAt: Date.now(),
       };
       this.lastRunTs = Date.now();
+      if (this.store) {
+        await this.store.save('market_radar_latest', this.latest);
+      }
 
       // Forward HIGH urgency standout moves to Telegram watcher if callback supplied
       if (onHighUrgencyFn && Array.isArray(result.radar?.standoutMoves)) {
