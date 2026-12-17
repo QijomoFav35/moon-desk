@@ -10,6 +10,7 @@ import { MarketFeedHub } from './feeds.js';
 import { evaluateAssetOpportunity } from './engine.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
+import { TelegramWatcher } from './telegramNotifier.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,7 @@ app.use(cors());
 app.use(express.json());
 
 const hub = new MarketFeedHub();
+const telegram = new TelegramWatcher();
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -32,6 +34,7 @@ function buildFullPayload(wagerUsd = 100) {
     ts: snap.ts,
     cryptoProvider: snap.cryptoProvider,
     briefEngines: getBriefEngineStatus(),
+    telegram: telegram.getStatus(),
     globalSentiment: snap.globalSentiment,
     assets: snap.assets,
     opportunities,
@@ -42,7 +45,23 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ...hub.getHealth(),
     briefEngines: getBriefEngineStatus(),
+    telegram: telegram.getStatus(),
   });
+});
+
+app.post('/api/telegram/test', async (_req, res) => {
+  try {
+    if (!telegram.isConfigured()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in environment variables.',
+      });
+    }
+    await telegram.sendTestMessage();
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: err.message });
+  }
 });
 
 app.get('/api/snapshot', (req, res) => {
@@ -130,14 +149,22 @@ wss.on('connection', (ws) => {
 });
 
 setInterval(() => {
-  if (wss.clients.size === 0) return;
-  const payload = JSON.stringify(buildFullPayload(100));
-  for (const client of wss.clients) {
-    if (client.readyState === 1) {
-      client.send(payload);
+  const payload = buildFullPayload(100);
+  if (wss.clients.size > 0) {
+    const serialized = JSON.stringify(payload);
+    for (const client of wss.clients) {
+      if (client.readyState === 1) {
+        client.send(serialized);
+      }
     }
   }
 }, 1500);
+
+// 24/7 server-side Telegram opportunity & exit monitor (runs every 10s)
+setInterval(() => {
+  const payload = buildFullPayload(100);
+  telegram.evaluateTick(payload.assets, payload.opportunities);
+}, 10000);
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[Moon Trade Desk] Server listening on port ${PORT}`);

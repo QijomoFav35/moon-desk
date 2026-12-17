@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BellOff, X } from 'lucide-react';
+import { Bell, BellOff, Send, X } from 'lucide-react';
 import PriceChart from './components/PriceChart';
 import WhaleAndBook from './components/WhaleAndBook';
 import SetupPanel from './components/SetupPanel';
@@ -27,6 +27,7 @@ export default function App() {
   const [stopOverride, setStopOverride] = useState(null);
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [activeAlert, setActiveAlert] = useState(null);
+  const [tgStatus, setTgStatus] = useState(null);
   const [nyClock, setNyClock] = useState('');
   const lastAlertTsRef = useRef({});
   const seenWhaleIdsRef = useRef(new Set());
@@ -191,6 +192,33 @@ export default function App() {
   const currentAsset = snapshot?.assets?.[selectedSymbol];
   const currentOpp = snapshot?.opportunities?.[selectedSymbol];
 
+  const topOpportunity = useMemo(() => {
+    if (!snapshot?.opportunities || !snapshot?.assets) return null;
+    let best = null;
+    for (const sym of TICKER_ORDER) {
+      const opp = snapshot.opportunities[sym];
+      const a = snapshot.assets[sym];
+      if (!opp || !a?.price || opp.direction === 'STAND_ASIDE') continue;
+      if (opp.confidence < 55) continue;
+      if (!best || opp.confidence > best.opp.confidence) {
+        best = { sym, opp, asset: a };
+      }
+    }
+    return best;
+  }, [snapshot]);
+
+  const handleTestTelegram = async () => {
+    setTgStatus('Sending...');
+    try {
+      const res = await fetch('/api/telegram/test', { method: 'POST' });
+      const data = await res.json();
+      setTgStatus(data.ok ? 'Sent' : data.error || 'Failed');
+    } catch {
+      setTgStatus('Failed');
+    }
+    setTimeout(() => setTgStatus(null), 4000);
+  };
+
   const activeSetup = useMemo(() => {
     if (!currentAsset?.price || !currentOpp?.setup) return null;
     const dir =
@@ -300,6 +328,17 @@ export default function App() {
               </strong>
             </span>
           )}
+          {snapshot?.telegram?.configured && (
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={handleTestTelegram}
+              title="Send a test alert to your configured Telegram chat"
+            >
+              <Send size={11} style={{ marginRight: 5, verticalAlign: -1 }} />
+              {tgStatus || 'Test Telegram'}
+            </button>
+          )}
           <button
             type="button"
             className={`btn-sm ${alertsEnabled ? 'alert-active' : ''}`}
@@ -344,6 +383,36 @@ export default function App() {
           >
             <X size={13} />
           </button>
+        </div>
+      )}
+
+      {topOpportunity && (
+        <div className="top-opp-bar mono">
+          <div className="top-opp-left">
+            <span className="text-muted">TOP SETUP</span>
+            <span
+              className={`badge ${
+                topOpportunity.opp.direction === 'UP' ? 'badge-bull' : 'badge-bear'
+              }`}
+            >
+              {topOpportunity.sym} {topOpportunity.opp.direction}{' '}
+              {topOpportunity.opp.confidence}%
+            </span>
+            <span>
+              Entry {fmtPrice(topOpportunity.asset.price)} / {topOpportunity.opp.setup?.leverage}x
+              / Exit {fmtPrice(topOpportunity.opp.setup?.autoProfitPrice)} / Stop{' '}
+              {fmtPrice(topOpportunity.opp.setup?.autoLossPrice)}
+            </span>
+          </div>
+          {selectedSymbol !== topOpportunity.sym && (
+            <button
+              type="button"
+              className="btn-sm"
+              onClick={() => handleSelectSymbol(topOpportunity.sym)}
+            >
+              Open {topOpportunity.sym}
+            </button>
+          )}
         </div>
       )}
 
