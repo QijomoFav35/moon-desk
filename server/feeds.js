@@ -1,0 +1,724 @@
+import WebSocket from 'ws';
+
+const BINANCE_REST = 'https://api.binance.com';
+const BINANCE_FAPI = 'https://fapi.binance.com';
+const COINBASE_REST = 'https://api.exchange.coinbase.com';
+const YAHOO_CHART = 'https://query1.finance.yahoo.com/v8/finance/chart';
+const YAHOO_SEARCH = 'https://query1.finance.yahoo.com/v1/finance/search';
+
+const WHALE_THRESHOLDS = {
+  BTC: 75000,
+  SOL: 20000,
+  'XAU/USD': 12000,
+};
+
+export class MarketFeedHub {
+  constructor() {
+    this.assets = {
+      NVDA: this._initAsset('NVDA', 'Nvidia Corp.', 'Stock'),
+      TSLA: this._initAsset('TSLA', 'Tesla Inc.', 'Stock'),
+      SOL: this._initAsset('SOL', 'Solana', 'Crypto'),
+      BTC: this._initAsset('BTC', 'Bitcoin', 'Crypto'),
+      'XAU/USD': this._initAsset('XAU/USD', 'Gold Spot / Futures', 'Commodity'),
+    };
+    this.globalSentiment = {
+      fearGreedValue: null,
+      fearGreedLabel: 'Loading',
+      updatedAt: null,
+    };
+    this.cryptoProvider = 'binance'; // automatically falls back to 'coinbase' if geo-blocked (HTTP 451)
+    this.cryptoWs = null;
+    this.reconnectTimer = null;
+    this.intervals = [];
+    this.startedAt = Date.now();
+  }
+
+  _initAsset(symbol, name, assetClass) {
+    return {
+      symbol,
+      name,
+      assetClass,
+      price: null,
+      prevClose: null,
+      changePct: 0,
+      high24h: null,
+      low24h: null,
+      volume24h: null,
+      marketState: assetClass === 'Crypto' ? '24/7 LIVE' : 'LOADING',
+      fundingRate: null,
+      openInterestUsd: null,
+      longShortRatio: null,
+      candles: [],
+      orderbook: {
+        bids: [],
+        asks: [],
+        bidTotalUsd: 0,
+        askTotalUsd: 0,
+        imbalance: 0,
+        source: assetClass === 'Stock' ? 'Volume Sweep Proxy' : 'L2 Orderbook',
+      },
+      whales: [], // newest first, capped at 40
+      news: [], // latest 5 live headlines
+      lastUpdate: null,
+    };
+  }
+
+  async start() {
+    // Detect whether Binance Global is reachable from this server region (Render/Railway US regions can return 451)
+    await this._detectCryptoProvider();
+
+    await Promise.allSettled([
+      this.fetchCryptoKlinesAnd24h(),
+      this.fetchFuturesDerivatives(),
+      this.fetchYahooAsset('NVDA', 'NVDA'),
+      this.fetchYahooAsset('TSLA', 'TSLA'),
+      this.fetchYahooAsset('GC=F', 'XAU/USD'),
+      this.fetchFearGreed(),
+      this.fetchAllNews(),
+    ]);
+
+    this.connectCryptoWs();
+
+    // Periodic polling
+    this.intervals.push(
+      setInterval(() => {
+        this.fetchYahooAsset('NVDA', 'NVDA');
+        this.fetchYahooAsset('TSLA', 'TSLA');
+        this.fetchYahooAsset('GC=F', 'XAU/USD');
+      }, 12000)
+    );
+
+    this.intervals.push(
+      setInterval(() => {
+        this.fetchCryptoKlinesAnd24h();
+      }, 15000)
+    );
+
+    this.intervals.push(
+      setInterval(() => {
+        this.fetchFuturesDerivatives();
+      }, 60000)
+    );
+
+    this.intervals.push(
+      setInterval(() => {
+        this.fetchAllNews();
+      }, 3 * 60 * 1000)
+    );
+
+    this.intervals.push(
+      setInterval(() => {
+        this.fetchFearGreed();
+      }, 10 * 60 * 1000)
+    );
+  }
+
+  stop() {
+    for (const id of this.intervals) clearInterval(id);
+    this.intervals = [];
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.cryptoWs) {
+      this.cryptoWs.removeAllListeners();
+      this.cryptoWs.close();
+    }
+  }
+
+  async _detectCryptoProvider() {
+    try {
+      const res = await fetch(`${BINANCE_REST}/api/v3/ping`);
+      if (res.ok) {
+        this.cryptoProvider = 'binance';
+        console.log('[FeedHub] Crypto provider: Binance Global');
+        return;
+      }
+      console.warn(`[FeedHub] Binance Global returned HTTP ${res.status} — switching to Coinbase Exchange fallback`);
+    } catch (e) {
+      console.warn(`[FeedHub] Binance unreachable (${e.message}) — switching to Coinbase Exchange fallback`);
+    }
+    this.cryptoProvider = 'coinbase';
+  }
+
+  connectCryptoWs() {
+    if (this.cryptoProvider === 'coinbase') {
+      this._connectCoinbaseWs();
+    } else {
+      this._connectBinanceWs();
+    }
+  }
+
+  _connectBinanceWs() {
+    const streams = [
+      'btcusdt@aggTrade',
+      'solusdt@aggTrade',
+      'paxgusdt@aggTrade',
+      'btcusdt@depth20@1000ms',
+      'solusdt@depth20@1000ms',
+      'paxgusdt@depth20@1000ms',
+    ].join('/');
+
+    const url = `wss://stream.binance.com:9443/stream?streams=${streams}`;
+    const ws = new WebSocket(url);
+    this.cryptoWs = ws;
+
+    ws.on('open', () => {
+      console.log('[FeedHub] Connected to Binance live WebSocket streams');
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        const stream = msg.stream || '';
+        const data = msg.data;
+        if (!data) return;
+
+        let targetSymbol = null;
+        if (stream.startsWith('btcusdt')) targetSymbol = 'BTC';
+        else if (stream.startsWith('solusdt')) targetSymbol = 'SOL';
+        else if (stream.startsWith('paxgusdt')) targetSymbol = 'XAU/USD';
+        if (!targetSymbol) return;
+
+        const asset = this.assets[targetSymbol];
+
+        if (stream.includes('@aggTrade')) {
+          const price = parseFloat(data.p);
+          const qty = parseFloat(data.q);
+          const usdValue = price * qty;
+          const side = data.m ? 'SELL' : 'BUY';
+
+          this._applyLiveCryptoTick(targetSymbol, price, qty, usdValue, side, data.a, data.T);
+        } else if (stream.includes('@depth20')) {
+          const bids = (data.bids || []).slice(0, 12).map(([p, q]) => {
+            const fp = parseFloat(p);
+            const fq = parseFloat(q);
+            return { price: fp, qty: fq, usd: fp * fq };
+          });
+          const asks = (data.asks || []).slice(0, 12).map(([p, q]) => {
+            const fp = parseFloat(p);
+            const fq = parseFloat(q);
+            return { price: fp, qty: fq, usd: fp * fq };
+          });
+          this._applyOrderbook(
+            asset,
+            bids,
+            asks,
+            targetSymbol === 'XAU/USD' ? 'PAXG/USD L2 Proxy' : 'Binance L2'
+          );
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    });
+
+    ws.on('error', (err) => {
+      console.error('[FeedHub] Binance WS error:', err.message);
+    });
+
+    ws.on('close', () => {
+      console.warn('[FeedHub] Binance WS closed — reconnecting in 4s');
+      this.reconnectTimer = setTimeout(() => this.connectCryptoWs(), 4000);
+    });
+  }
+
+  _connectCoinbaseWs() {
+    const ws = new WebSocket('wss://ws-feed.exchange.coinbase.com');
+    this.cryptoWs = ws;
+
+    ws.on('open', () => {
+      console.log('[FeedHub] Connected to Coinbase Exchange live WebSocket');
+      ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          product_ids: ['BTC-USD', 'SOL-USD'],
+          channels: ['matches', 'ticker'],
+        })
+      );
+    });
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        const pid = msg.product_id;
+        const targetSymbol = pid === 'BTC-USD' ? 'BTC' : pid === 'SOL-USD' ? 'SOL' : null;
+        if (!targetSymbol) return;
+
+        if (msg.type === 'match' || msg.type === 'last_match') {
+          const price = parseFloat(msg.price);
+          const qty = parseFloat(msg.size);
+          const usdValue = price * qty;
+          // In Coinbase matches, side === 'sell' means maker was sell -> aggressor was BUY
+          const side = msg.side === 'sell' ? 'BUY' : 'SELL';
+          const ts = msg.time ? new Date(msg.time).getTime() : Date.now();
+          this._applyLiveCryptoTick(targetSymbol, price, qty, usdValue, side, msg.trade_id, ts);
+        } else if (msg.type === 'ticker') {
+          const asset = this.assets[targetSymbol];
+          const price = parseFloat(msg.price);
+          const open24 = parseFloat(msg.open_24h);
+          if (price) asset.price = price;
+          if (open24) {
+            asset.prevClose = open24;
+            asset.changePct = Number((((price - open24) / open24) * 100).toFixed(2));
+          }
+          if (msg.high_24h) asset.high24h = parseFloat(msg.high_24h);
+          if (msg.low_24h) asset.low24h = parseFloat(msg.low_24h);
+          asset.lastUpdate = Date.now();
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    ws.on('error', (err) => {
+      console.error('[FeedHub] Coinbase WS error:', err.message);
+    });
+
+    ws.on('close', () => {
+      console.warn('[FeedHub] Coinbase WS closed — reconnecting in 4s');
+      this.reconnectTimer = setTimeout(() => this.connectCryptoWs(), 4000);
+    });
+  }
+
+  _applyLiveCryptoTick(targetSymbol, price, qty, usdValue, side, tradeId, ts) {
+    const asset = this.assets[targetSymbol];
+    if (targetSymbol !== 'XAU/USD' || !asset.price) {
+      asset.price = price;
+      asset.lastUpdate = Date.now();
+      if (asset.prevClose) {
+        asset.changePct = Number(
+          (((price - asset.prevClose) / asset.prevClose) * 100).toFixed(2)
+        );
+      }
+      if (asset.candles.length > 0) {
+        const lastC = asset.candles[asset.candles.length - 1];
+        lastC.close = price;
+        if (price > lastC.high) lastC.high = price;
+        if (price < lastC.low) lastC.low = price;
+      }
+    }
+
+    const threshold = WHALE_THRESHOLDS[targetSymbol] || 50000;
+    if (usdValue >= threshold) {
+      this._pushWhale(asset, {
+        id: `${targetSymbol}-${tradeId || Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        symbol: targetSymbol,
+        side,
+        price,
+        qty,
+        usdValue: Math.round(usdValue),
+        tag: targetSymbol === 'XAU/USD' ? 'Gold Whale (PAXG)' : 'Whale Print',
+        ts: ts || Date.now(),
+      });
+    }
+  }
+
+  _applyOrderbook(asset, bids, asks, source) {
+    const bidTotalUsd = bids.reduce((s, b) => s + b.usd, 0);
+    const askTotalUsd = asks.reduce((s, a) => s + a.usd, 0);
+    const total = bidTotalUsd + askTotalUsd;
+    asset.orderbook = {
+      bids,
+      asks,
+      bidTotalUsd: Math.round(bidTotalUsd),
+      askTotalUsd: Math.round(askTotalUsd),
+      imbalance: total > 0 ? (bidTotalUsd - askTotalUsd) / total : 0,
+      source,
+    };
+  }
+
+  _pushWhale(asset, event) {
+    if (asset.whales.some((w) => w.id === event.id)) return;
+    asset.whales.unshift(event);
+    if (asset.whales.length > 40) asset.whales.length = 40;
+  }
+
+  async fetchCryptoKlinesAnd24h() {
+    if (this.cryptoProvider === 'coinbase') {
+      await Promise.allSettled([
+        this._fetchCoinbaseCandlesAndBook('BTC-USD', 'BTC'),
+        this._fetchCoinbaseCandlesAndBook('SOL-USD', 'SOL'),
+      ]);
+      return;
+    }
+
+    await Promise.allSettled([
+      this._fetchBinanceKlines('BTCUSDT', 'BTC'),
+      this._fetchBinanceKlines('SOLUSDT', 'SOL'),
+      this._fetchBinance24h('BTCUSDT', 'BTC'),
+      this._fetchBinance24h('SOLUSDT', 'SOL'),
+    ]);
+  }
+
+  async _fetchBinanceKlines(binanceSymbol, targetSymbol) {
+    try {
+      const res = await fetch(
+        `${BINANCE_REST}/api/v3/klines?symbol=${binanceSymbol}&interval=5m&limit=65`
+      );
+      if (res.status === 451) {
+        this.cryptoProvider = 'coinbase';
+        return;
+      }
+      if (!res.ok) return;
+      const rows = await res.json();
+      const asset = this.assets[targetSymbol];
+      asset.candles = rows.map((r) => ({
+        ts: r[0],
+        open: parseFloat(r[1]),
+        high: parseFloat(r[2]),
+        low: parseFloat(r[3]),
+        close: parseFloat(r[4]),
+        volume: parseFloat(r[5]),
+      }));
+      if (asset.candles.length > 0 && !asset.price) {
+        asset.price = asset.candles[asset.candles.length - 1].close;
+      }
+      asset.lastUpdate = Date.now();
+    } catch (e) {
+      console.error(`[FeedHub] Binance klines error (${targetSymbol}):`, e.message);
+    }
+  }
+
+  async _fetchBinance24h(binanceSymbol, targetSymbol) {
+    try {
+      const res = await fetch(`${BINANCE_REST}/api/v3/ticker/24hr?symbol=${binanceSymbol}`);
+      if (!res.ok) return;
+      const d = await res.json();
+      const asset = this.assets[targetSymbol];
+      asset.prevClose = parseFloat(d.openPrice);
+      asset.changePct = Number(parseFloat(d.priceChangePercent).toFixed(2));
+      asset.high24h = parseFloat(d.highPrice);
+      asset.low24h = parseFloat(d.lowPrice);
+      asset.volume24h = Math.round(parseFloat(d.quoteVolume));
+    } catch {
+      // ignore
+    }
+  }
+
+  async _fetchCoinbaseCandlesAndBook(productId, targetSymbol) {
+    try {
+      const asset = this.assets[targetSymbol];
+      const [cRes, bRes] = await Promise.all([
+        fetch(`${COINBASE_REST}/products/${productId}/candles?granularity=300`, {
+          headers: { 'User-Agent': 'MoonTradeDesk/1.0' },
+        }),
+        fetch(`${COINBASE_REST}/products/${productId}/book?level=2`, {
+          headers: { 'User-Agent': 'MoonTradeDesk/1.0' },
+        }),
+      ]);
+
+      if (cRes.ok) {
+        const rows = await cRes.json();
+        // Coinbase returns [time, low, high, open, close, volume] newest first
+        asset.candles = rows
+          .slice(0, 65)
+          .reverse()
+          .map((r) => ({
+            ts: r[0] * 1000,
+            low: Number(r[1]),
+            high: Number(r[2]),
+            open: Number(r[3]),
+            close: Number(r[4]),
+            volume: Number(r[5]),
+          }));
+        if (asset.candles.length > 0 && !asset.price) {
+          asset.price = asset.candles[asset.candles.length - 1].close;
+        }
+      }
+
+      if (bRes.ok) {
+        const book = await bRes.json();
+        const bids = (book.bids || []).slice(0, 12).map(([p, q]) => {
+          const fp = parseFloat(p);
+          const fq = parseFloat(q);
+          return { price: fp, qty: fq, usd: fp * fq };
+        });
+        const asks = (book.asks || []).slice(0, 12).map(([p, q]) => {
+          const fp = parseFloat(p);
+          const fq = parseFloat(q);
+          return { price: fp, qty: fq, usd: fp * fq };
+        });
+        this._applyOrderbook(asset, bids, asks, 'Coinbase L2');
+      }
+      asset.lastUpdate = Date.now();
+    } catch (e) {
+      console.error(`[FeedHub] Coinbase fallback error (${targetSymbol}):`, e.message);
+    }
+  }
+
+  async fetchFuturesDerivatives() {
+    try {
+      for (const [fSym, target] of [
+        ['BTCUSDT', 'BTC'],
+        ['SOLUSDT', 'SOL'],
+      ]) {
+        const asset = this.assets[target];
+        const [premRes, oiRes, lsRes] = await Promise.allSettled([
+          fetch(`${BINANCE_FAPI}/fapi/v1/premiumIndex?symbol=${fSym}`),
+          fetch(`${BINANCE_FAPI}/fapi/v1/openInterest?symbol=${fSym}`),
+          fetch(
+            `${BINANCE_FAPI}/futures/data/topLongShortAccountRatio?symbol=${fSym}&period=15m&limit=1`
+          ),
+        ]);
+
+        if (premRes.status === 'fulfilled' && premRes.value.ok) {
+          const d = await premRes.value.json();
+          if (d.lastFundingRate !== undefined) {
+            asset.fundingRate = parseFloat(d.lastFundingRate);
+          }
+        }
+        if (oiRes.status === 'fulfilled' && oiRes.value.ok) {
+          const d = await oiRes.value.json();
+          if (d.openInterest && asset.price) {
+            asset.openInterestUsd = Math.round(parseFloat(d.openInterest) * asset.price);
+          }
+        }
+        if (lsRes.status === 'fulfilled' && lsRes.value.ok) {
+          const arr = await lsRes.value.json();
+          if (Array.isArray(arr) && arr[0]?.longShortRatio) {
+            asset.longShortRatio = Number(parseFloat(arr[0].longShortRatio).toFixed(2));
+          }
+        }
+      }
+    } catch {
+      // Optional futures derivatives
+    }
+  }
+
+  async fetchYahooAsset(yahooTicker, targetSymbol) {
+    try {
+      const url = `${YAHOO_CHART}/${encodeURIComponent(yahooTicker)}?interval=5m&range=1d&includePrePost=true`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (!result) return;
+
+      const meta = result.meta || {};
+      const timestamps = result.timestamp || [];
+      const quote = result.indicators?.quote?.[0] || {};
+      const asset = this.assets[targetSymbol];
+
+      const candles = [];
+      for (let i = 0; i < timestamps.length; i++) {
+        const o = quote.open?.[i];
+        const h = quote.high?.[i];
+        const l = quote.low?.[i];
+        const c = quote.close?.[i];
+        const v = quote.volume?.[i] ?? 0;
+        if (o != null && h != null && l != null && c != null) {
+          candles.push({
+            ts: timestamps[i] * 1000,
+            open: Number(o.toFixed(4)),
+            high: Number(h.toFixed(4)),
+            low: Number(l.toFixed(4)),
+            close: Number(c.toFixed(4)),
+            volume: v,
+          });
+        }
+      }
+
+      if (candles.length > 0) {
+        asset.candles = candles.slice(-72);
+      }
+
+      const livePrice =
+        meta.regularMarketPrice ??
+        (candles.length ? candles[candles.length - 1].close : asset.price);
+      const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? livePrice;
+
+      asset.price = livePrice;
+      asset.prevClose = prevClose;
+      asset.changePct =
+        prevClose > 0 ? Number((((livePrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
+      asset.high24h = meta.regularMarketDayHigh ?? null;
+      asset.low24h = meta.regularMarketDayLow ?? null;
+      asset.volume24h = meta.regularMarketVolume ?? null;
+
+      if (targetSymbol === 'XAU/USD') {
+        asset.marketState = 'LIVE FUTURES';
+      } else {
+        const now = Math.floor(Date.now() / 1000);
+        const reg = meta.currentTradingPeriod?.regular;
+        if (reg && now >= reg.start && now <= reg.end) {
+          asset.marketState = 'REGULAR';
+        } else {
+          const pre = meta.currentTradingPeriod?.pre;
+          const post = meta.currentTradingPeriod?.post;
+          if (pre && now >= pre.start && now <= pre.end) asset.marketState = 'PRE-MARKET';
+          else if (post && now >= post.start && now <= post.end) asset.marketState = 'AFTER-HOURS';
+          else asset.marketState = 'CLOSED';
+        }
+      }
+
+      if (candles.length >= 12) {
+        const recent = candles.slice(-18);
+        const avgVol = recent.reduce((s, c) => s + (c.volume || 0), 0) / recent.length;
+
+        for (const bar of recent.slice(-8)) {
+          if (avgVol > 0 && bar.volume >= avgVol * 1.85) {
+            const side = bar.close >= bar.open ? 'BUY' : 'SELL';
+            const rvol = Number((bar.volume / avgVol).toFixed(1));
+            const usdValue = Math.round(bar.volume * bar.close);
+            this._pushWhale(asset, {
+              id: `${targetSymbol}-bar-${bar.ts}`,
+              symbol: targetSymbol,
+              side,
+              price: bar.close,
+              qty: bar.volume,
+              usdValue,
+              tag: `Volume Sweep (${rvol}x avg)`,
+              ts: bar.ts,
+            });
+          }
+        }
+
+        if (asset.assetClass === 'Stock') {
+          let upVol = 0;
+          let downVol = 0;
+          for (const bar of recent.slice(-10)) {
+            if (bar.close >= bar.open) upVol += bar.volume * bar.close;
+            else downVol += bar.volume * bar.close;
+          }
+          const tot = upVol + downVol;
+          asset.orderbook = {
+            bids: [],
+            asks: [],
+            bidTotalUsd: Math.round(upVol),
+            askTotalUsd: Math.round(downVol),
+            imbalance: tot > 0 ? (upVol - downVol) / tot : 0,
+            source: '10-Bar Buy/Sell Volume Delta',
+          };
+        }
+      }
+
+      asset.lastUpdate = Date.now();
+    } catch (e) {
+      console.error(`[FeedHub] Yahoo fetch error (${targetSymbol}):`, e.message);
+    }
+  }
+
+  async fetchAllNews() {
+    await Promise.allSettled([
+      this._fetchYahooNews('NVDA', 'NVDA'),
+      this._fetchYahooNews('TSLA', 'TSLA'),
+      this._fetchYahooNews('XAU/USD', 'GC=F'),
+      this._fetchGoogleRssNews('BTC', 'Bitcoin BTC price market'),
+      this._fetchGoogleRssNews('SOL', 'Solana SOL crypto price'),
+    ]);
+  }
+
+  async _fetchGoogleRssNews(targetSymbol, query) {
+    try {
+      const url = `https://news.google.com/rss/search?q=${encodeURIComponent(
+        query
+      )}&hl=en-US&gl=US&ceid=US:en`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) return;
+      const xml = await res.text();
+      const matches = [
+        ...xml.matchAll(
+          /<item>[\s\S]*?<title>(.*?)<\/title>[\s\S]*?<link>(.*?)<\/link>[\s\S]*?<pubDate>(.*?)<\/pubDate>/g
+        ),
+      ];
+      const decodeXml = (s) =>
+        s
+          .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+          .replace(/&amp;/g, '&')
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/&apos;/g, "'")
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>');
+
+      const items = matches.slice(0, 5).map((m, idx) => {
+        const rawTitle = decodeXml(m[1]);
+        const parts = rawTitle.split(' - ');
+        const publisher = parts.length > 1 ? parts.pop() : 'Crypto Wire';
+        const title = parts.join(' - ') || rawTitle;
+        const link = decodeXml(m[2]);
+        const ts = Date.parse(m[3]) || Date.now();
+        return {
+          id: `${targetSymbol}-rss-${idx}-${ts}`,
+          title,
+          publisher,
+          link,
+          ts,
+        };
+      });
+      if (items.length > 0) {
+        this.assets[targetSymbol].news = items;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async _fetchYahooNews(targetSymbol, query) {
+    try {
+      const url = `${YAHOO_SEARCH}?q=${encodeURIComponent(query)}&quotesCount=0&newsCount=5`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) return;
+      const json = await res.json();
+      const items = (json?.news || []).slice(0, 5).map((n) => ({
+        id: n.uuid || n.link,
+        title: n.title,
+        publisher: n.publisher || 'Market Wire',
+        link: n.link,
+        ts: n.providerPublishTime ? n.providerPublishTime * 1000 : Date.now(),
+      }));
+      if (items.length > 0) {
+        this.assets[targetSymbol].news = items;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async fetchFearGreed() {
+    try {
+      const res = await fetch('https://api.alternative.me/fng/?limit=1');
+      if (!res.ok) return;
+      const json = await res.json();
+      const item = json?.data?.[0];
+      if (item) {
+        this.globalSentiment = {
+          fearGreedValue: parseInt(item.value, 10),
+          fearGreedLabel: item.value_classification,
+          updatedAt: Date.now(),
+        };
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  getHealth() {
+    return {
+      ok: true,
+      uptimeSec: Math.round((Date.now() - this.startedAt) / 1000),
+      cryptoProvider: this.cryptoProvider,
+      feeds: Object.fromEntries(
+        Object.entries(this.assets).map(([sym, a]) => [
+          sym,
+          {
+            price: a.price,
+            marketState: a.marketState,
+            candles: a.candles.length,
+            whales: a.whales.length,
+            news: a.news.length,
+            lastUpdate: a.lastUpdate,
+          },
+        ])
+      ),
+    };
+  }
+
+  getSnapshot() {
+    return {
+      ts: Date.now(),
+      cryptoProvider: this.cryptoProvider,
+      globalSentiment: this.globalSentiment,
+      assets: this.assets,
+    };
+  }
+}

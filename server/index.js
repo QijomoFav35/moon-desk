@@ -1,0 +1,146 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { WebSocketServer } from 'ws';
+import { MarketFeedHub } from './feeds.js';
+import { evaluateAssetOpportunity } from './engine.js';
+import { calculatePosition } from '../shared/fees.js';
+import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DIST_DIR = path.resolve(__dirname, '../dist');
+
+const PORT = process.env.PORT || 3001;
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+const hub = new MarketFeedHub();
+
+function buildFullPayload(wagerUsd = 100) {
+  const snap = hub.getSnapshot();
+  const opportunities = {};
+  for (const [sym, data] of Object.entries(snap.assets)) {
+    opportunities[sym] = evaluateAssetOpportunity(data, snap.globalSentiment, wagerUsd);
+  }
+  return {
+    ts: snap.ts,
+    cryptoProvider: snap.cryptoProvider,
+    briefEngines: getBriefEngineStatus(),
+    globalSentiment: snap.globalSentiment,
+    assets: snap.assets,
+    opportunities,
+  };
+}
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ...hub.getHealth(),
+    briefEngines: getBriefEngineStatus(),
+  });
+});
+
+app.get('/api/snapshot', (req, res) => {
+  const wager = Math.max(1, Number(req.query.wager) || 100);
+  res.json(buildFullPayload(wager));
+});
+
+app.post('/api/calculate', (req, res) => {
+  const { entryPrice, direction, wagerUsd, leverage, stopMovePct, targetMovePct } = req.body;
+  if (!entryPrice || !wagerUsd || !leverage) {
+    return res.status(400).json({ error: 'Missing required parameters' });
+  }
+  const result = calculatePosition({
+    entryPrice: Number(entryPrice),
+    direction: direction === 'DOWN' ? 'DOWN' : 'UP',
+    wagerUsd: Number(wagerUsd),
+    leverage: Number(leverage),
+    stopMovePct: Number(stopMovePct || 1),
+    targetMovePct: Number(targetMovePct || 2),
+  });
+  res.json(result);
+});
+
+app.post('/api/desk-brief', async (req, res) => {
+  try {
+    const {
+      symbol = 'BTC',
+      wagerUsd = 100,
+      leverage = null,
+      engine = 'auto',
+      forceRefresh = false,
+    } = req.body || {};
+
+    const snap = hub.getSnapshot();
+    const asset = snap.assets[symbol];
+    if (!asset || !asset.price) {
+      return res.status(404).json({ error: `Live data for ${symbol} is not ready yet.` });
+    }
+
+    const opp = evaluateAssetOpportunity(asset, snap.globalSentiment, Number(wagerUsd) || 100);
+    let setup = opp.setup;
+    if (leverage && setup) {
+      setup = calculatePosition({
+        entryPrice: asset.price,
+        direction: opp.direction === 'STAND_ASIDE' ? opp.previewDirection : opp.direction,
+        wagerUsd: Number(wagerUsd) || 100,
+        leverage: Number(leverage),
+        stopMovePct: setup.stopMovePct,
+        targetMovePct: setup.targetMovePct,
+      });
+    }
+
+    const brief = await generateDeskBrief({
+      asset,
+      opportunity: opp,
+      setup,
+      globalSentiment: snap.globalSentiment,
+      engine,
+      forceRefresh: Boolean(forceRefresh),
+    });
+
+    res.json(brief);
+  } catch (err) {
+    console.error('[DeskBrief] Error:', err.message);
+    res.status(502).json({
+      configured: true,
+      error: err.message || 'Desk brief request failed',
+    });
+  }
+});
+
+if (fs.existsSync(DIST_DIR)) {
+  app.use(express.static(DIST_DIR));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+wss.on('connection', (ws) => {
+  ws.send(JSON.stringify(buildFullPayload(100)));
+});
+
+setInterval(() => {
+  if (wss.clients.size === 0) return;
+  const payload = JSON.stringify(buildFullPayload(100));
+  for (const client of wss.clients) {
+    if (client.readyState === 1) {
+      client.send(payload);
+    }
+  }
+}, 1500);
+
+await hub.start();
+
+server.listen(PORT, () => {
+  console.log(`[Moon Trade Desk] Server listening on http://localhost:${PORT}`);
+});

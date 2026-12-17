@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: moon-trade-desk
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PRIMARY_BRIEF_ENDPOINT
+        sync: false
+      - key: PRIMARY_BRIEF_MODEL
+        sync: false
+      - key: PRIMARY_BRIEF_API_KEY
+        sync: false
+      - key: SECONDARY_BRIEF_ENDPOINT
+        sync: false
+      - key: SECONDARY_BRIEF_MODEL
+        sync: false
+      - key: SECONDARY_BRIEF_API_KEY
+        sync: false
