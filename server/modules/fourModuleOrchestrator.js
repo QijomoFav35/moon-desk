@@ -19,6 +19,18 @@ export class FourModuleOrchestrator {
     this.latestModules = {};
     this.timers = [];
     this.lastScanTs = null;
+    this.funnel = {
+      updatedAt: null,
+      marketsEvaluated: 0,
+      patternsDetected: 0,
+      historicalQualified: 0,
+      positioningOrNewsConfirmed: 0,
+      dataQualityPassed: 0,
+      riskApproved: 0,
+      signalsPublished: 0,
+      outcomesEvaluated: 0,
+      rejections: [],
+    };
   }
 
   async start() {
@@ -73,6 +85,21 @@ export class FourModuleOrchestrator {
     const whaleByAsset = whaleRes.status === 'fulfilled' ? whaleRes.value : {};
     const newsByAsset = this.newsSvc.evaluateAll(assets);
 
+    const f = {
+      updatedAt: Date.now(),
+      marketsEvaluated: assets.length,
+      patternsDetected: 0,
+      historicalQualified: 0,
+      positioningOrNewsConfirmed: 0,
+      dataQualityPassed: 0,
+      riskApproved: 0,
+      signalsPublished: this.bot.alerts.filter((a) => a.type === 'TRADE_ALERT').length,
+      outcomesEvaluated: this.bot.alerts.filter(
+        (a) => a.type === 'TRADE_ALERT' && a.status !== 'open'
+      ).length,
+      rejections: [],
+    };
+
     for (const sym of assets) {
       try {
         const ohlcv = await fetchMultiTimeframeOhlcv(sym);
@@ -80,13 +107,40 @@ export class FourModuleOrchestrator {
         const lengths = { '15m':0.25, '1h':1, '2h':2, '4h':4, '1d':24 };
         const closed = Object.fromEntries(Object.entries(ohlcv).map(([key,bars]) =>
           [key, bars.filter(b => b.ts + lengths[key] * 3600000 <= now)]));
-        const chartResults = enabledSetups.filter(rule => rule.asset === sym).map(rule =>
+
+        // Diagnostic check: did ANY pattern appear across 1h/2h/4h?
+        const anyRawChart = ['1h', '2h', '4h']
+          .map((tf) => evaluateChartSetup({ asset: sym, timeframe: tf, candlesByTf: closed }))
+          .filter((r) => r && r.direction !== 'none');
+        if (anyRawChart.length > 0) f.patternsDetected += 1;
+
+        const assetRules = enabledSetups.filter(rule => rule.asset === sym);
+        const chartResults = assetRules.map(rule =>
           evaluateChartSetup({asset:sym, timeframe:rule.timeframe, candlesByTf:closed,
             params:{...rule.params, enabledPatterns:[rule.pattern]}}));
+        const qualifiedCharts = chartResults.filter((r) => r && r.direction !== 'none');
+        if (qualifiedCharts.length > 0) f.historicalQualified += 1;
+
         const whaleResult = whaleByAsset[sym] || null;
         const newsResult = newsByAsset[sym] || null;
 
         this.latestModules[sym] = { chartResults, whaleResult, newsResult };
+
+        const whaleDir = whaleResult?.direction !== 'none' ? whaleResult?.direction : null;
+        const newsDir =
+          newsResult?.direction !== 'none' && (newsResult?.evidence?.importance || 0) >= 4
+            ? newsResult.direction
+            : null;
+        const hasConfluence = qualifiedCharts.some(
+          (c) => whaleDir === c.direction || newsDir === c.direction
+        );
+        if (hasConfluence) f.positioningOrNewsConfirmed += 1;
+
+        const livePriceOk = Boolean(this.getLivePrices()[sym]);
+        const eventRisk = Boolean(newsResult?.evidence?.eventRisk);
+        if (hasConfluence && livePriceOk && (!eventRisk || this.bot.config.allowDuringEventRisk)) {
+          f.dataQualityPassed += 1;
+        }
 
         const alert = combineModulesForAsset({
           asset: sym,
@@ -101,15 +155,44 @@ export class FourModuleOrchestrator {
           },
         });
 
-        if (alert && (alert.type !== 'TRADE_ALERT' || (this.getLivePrices()[sym] && this.canPublish(alert)))) {
-          await this.bot.dispatchAlert(alert);
+        if (alert && alert.type === 'TRADE_ALERT') {
+          if (livePriceOk && this.canPublish(alert)) {
+            f.riskApproved += 1;
+            const sent = await this.bot.dispatchAlert(alert);
+            if (sent?.record) f.signalsPublished += 1;
+          } else {
+            f.rejections.push({ asset: sym, stage: 'risk_or_data', reason: 'Live quote missing or risk gate rejected' });
+          }
+        } else {
+          if (alert && alert.type === 'HEADS_UP') {
+            await this.bot.dispatchAlert(alert);
+          }
+          const stageReason =
+            assetRules.length === 0
+              ? 'No positive OOS strategy rules configured for this asset'
+              : anyRawChart.length === 0
+              ? 'No confirmed 1h/2h/4h chart pattern on latest closed bar'
+              : qualifiedCharts.length === 0
+              ? 'Pattern detected, but not in positive OOS enabledSetups.json'
+              : !hasConfluence
+              ? 'Confirmed chart setup waiting for aligned whale cluster or importance>=4 news'
+              : eventRisk
+              ? 'Blocked by scheduled high-impact event risk window'
+              : 'Filtered by engine gates';
+          f.rejections.push({ asset: sym, stage: 'filter', reason: stageReason });
         }
       } catch (err) {
         logStepFailure('FourModuleOrchestrator', `scan(${sym})`, err);
+        f.rejections.push({ asset: sym, stage: 'error', reason: err.message });
       }
     }
 
+    this.funnel = f;
     this.lastScanTs = Date.now();
+  }
+
+  getFunnel() {
+    return this.funnel;
   }
 
   async sendTestAlerts() {
@@ -198,6 +281,7 @@ export class FourModuleOrchestrator {
       botConfig: this.bot.config,
       newsStats: this.newsSvc.lastStats,
       calendarEventsCount: this.newsSvc.calendarEvents.length,
+      funnel: this.funnel,
       recentAlerts: this.bot.alerts.slice(0, 30),
     };
   }

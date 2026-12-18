@@ -111,12 +111,62 @@ export function netMove(move, leverage, bps = 0) {
 }
 
 /**
+ * Evaluates aggregate portfolio risk limits:
+ * - Emergency suspension kill-switch (`riskHalted`)
+ * - Total open portfolio risk cap (default 3% of equity)
+ * - Daily realized loss limit (default 3% of equity)
+ * - Max closed drawdown halt (default 10% of equity)
+ * @param {{netLossUsd:number,wagerUsd:number}|null} plan
+ * @param {import('./contracts.js').Budget} prefs
+ * @param {{risk:number,available:number,realized:number,drawdown:number,open?:Array<{symbol:string}>}|null} [book]
+ */
+export function evaluatePortfolioRisk(plan, prefs, book = null) {
+  const equity = Number(prefs?.accountSize || 1000);
+  const maxPortfolioRiskPct = Number(prefs?.maxPortfolioRiskPct ?? 3);
+  const dailyLossLimitPct = Number(prefs?.dailyLossLimitPct ?? 3);
+  const maxDrawdownPct = Number(prefs?.maxDrawdownPct ?? 10);
+
+  const portfolioBudgetUsd = cents((equity * maxPortfolioRiskPct) / 100);
+  const openRiskUsd = Number(book?.risk || 0);
+  const remainingRiskUsd = cents(Math.max(0, portfolioBudgetUsd - openRiskUsd));
+  const reasons = [];
+
+  if (prefs?.riskHalted) {
+    reasons.push('Emergency risk suspension is active');
+  }
+  if (book && book.realized <= -cents((equity * dailyLossLimitPct) / 100)) {
+    reasons.push(`Daily loss limit (${dailyLossLimitPct}%) reached`);
+  }
+  if (book && book.drawdown >= cents((equity * maxDrawdownPct) / 100)) {
+    reasons.push(`Drawdown halt (${maxDrawdownPct}%) triggered`);
+  }
+  if (plan && openRiskUsd + plan.netLossUsd > portfolioBudgetUsd + 1e-6) {
+    reasons.push(
+      `Exceeds portfolio risk budget ($${portfolioBudgetUsd.toFixed(2)} max, $${remainingRiskUsd.toFixed(2)} left)`
+    );
+  }
+
+  return {
+    approved: reasons.length === 0,
+    reasons,
+    equity,
+    portfolioBudgetUsd,
+    openRiskUsd: cents(openRiskUsd),
+    remainingRiskUsd,
+    maxPortfolioRiskPct,
+    dailyLossLimitPct,
+    maxDrawdownPct,
+  };
+}
+
+/**
  * @param {import('./contracts.js').Snapshot|null} snapshot
  * @param {number} now
  * @param {import('./contracts.js').Budget} prefs
  * @param {number} available
+ * @param {{risk:number,available:number,realized:number,drawdown:number,open?:Array<{symbol:string}>}|null} [book]
  */
-export function decisions(snapshot, now, prefs, available) {
+export function decisions(snapshot, now, prefs, available, book = null) {
   if (!snapshot) return [];
   return Object.entries(snapshot.assets || {}).map(([symbol, asset]) => {
     const signals = (snapshot.setups || []).filter((s) => s.asset === symbol);
@@ -129,9 +179,12 @@ export function decisions(snapshot, now, prefs, available) {
     const signal = open[0] || pending;
     const feed = quality(asset, now);
     const plan = signal && sizePlan(signal, prefs, available);
+    const portRisk = book ? evaluatePortfolioRisk(plan, prefs, book) : { approved: true, reasons: [] };
     const gates = snapshot.opportunities?.[symbol]?.filterGates || [];
     const conflicting =
-      snapshot.conflicts?.includes(symbol) || new Set(open.map((s) => s.direction)).size > 1;
+      snapshot.conflicts?.includes(symbol) ||
+      new Set(open.map((s) => s.direction)).size > 1 ||
+      Boolean(/** @type {any} */ (asset)?.signalTelemetry?.hasConflict);
     const reason =
       warning?.reason ||
       (warning
@@ -141,16 +194,19 @@ export function decisions(snapshot, now, prefs, available) {
           : ['missing', 'stale'].includes(feed)
             ? 'Price unavailable or stale'
             : conflicting
-              ? 'Opposing active strategies'
-              : signal && !plan?.allowed
-                ? 'Invalid levels, costs or insufficient margin'
-                : null);
+              ? 'Competing directional hypotheses'
+              : !portRisk.approved
+                ? portRisk.reasons[0]
+                : signal && !plan?.allowed
+                  ? 'Invalid levels, costs or insufficient margin'
+                  : null);
     const status = reason ? 'Blocked' : open.length ? 'Confirmed' : pending ? 'Forming' : 'Waiting';
     return {
       symbol,
       asset,
       signal,
       plan,
+      portRisk,
       status,
       feed,
       gates,

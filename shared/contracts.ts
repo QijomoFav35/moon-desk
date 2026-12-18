@@ -17,6 +17,10 @@ export interface Budget {
   accountSize: number;
   riskPct: number;
   slippageBps?: number;
+  maxPortfolioRiskPct?: number;
+  dailyLossLimitPct?: number;
+  maxDrawdownPct?: number;
+  riskHalted?: boolean;
 }
 export interface Levels {
   entry: number;
@@ -50,6 +54,7 @@ export interface PaperTrade {
   maxLoss?: number;
   slippageBps?: number;
   closedAt: number;
+  exitPrice?: number | null;
   realizedNetPnl?: number;
 }
 export interface Outcome extends Signal {

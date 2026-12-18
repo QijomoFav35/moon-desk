@@ -115,6 +115,53 @@ export default function TrackRecordPage({ onBack }) {
         </div>
       </div>
 
+      {/* P0 Diagnostic Publication Funnel */}
+      {data?.funnel && (
+        <div
+          className="pane"
+          style={{ marginBottom: 16, padding: '12px 14px', border: '1px solid var(--border)', borderRadius: 6 }}
+        >
+          <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>
+            Diagnostic Signal Publication Funnel (Live 4-Module Engine)
+          </div>
+          <div className="tr-totals-grid mono" style={{ marginBottom: 8 }}>
+            <div className="tr-stat">
+              <span className="metric-label">Markets Scanned</span>
+              <span className="tr-stat-val">{data.funnel.marketsEvaluated}</span>
+            </div>
+            <div className="tr-stat">
+              <span className="metric-label">Patterns Found</span>
+              <span className="tr-stat-val">{data.funnel.patternsDetected}</span>
+            </div>
+            <div className="tr-stat">
+              <span className="metric-label">OOS Qualified</span>
+              <span className="tr-stat-val">{data.funnel.historicalQualified}</span>
+            </div>
+            <div className="tr-stat">
+              <span className="metric-label">Flow/News Match</span>
+              <span className="tr-stat-val">{data.funnel.positioningOrNewsConfirmed}</span>
+            </div>
+            <div className="tr-stat">
+              <span className="metric-label">Risk Approved</span>
+              <span className="tr-stat-val">{data.funnel.riskApproved}</span>
+            </div>
+            <div className="tr-stat">
+              <span className="metric-label">Published</span>
+              <span className="tr-stat-val">{data.funnel.signalsPublished}</span>
+            </div>
+          </div>
+          {data.funnel.rejections?.length > 0 && (
+            <div className="mono text-muted" style={{ fontSize: 11.5 }}>
+              Latest filter reasons:{' '}
+              {data.funnel.rejections
+                .slice(0, 4)
+                .map((r) => `${r.asset}: ${r.reason}`)
+                .join(' · ')}
+            </div>
+          )}
+        </div>
+      )}
+
       {loading && !data ? (
         <div className="empty-state">Loading stored setups...</div>
       ) : setups.length === 0 ? (

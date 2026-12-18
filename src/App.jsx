@@ -271,8 +271,8 @@ export default function App() {
   }, []);
 
   const book = useMemo(()=>portfolio(trades, snapshot?.assets, prefs.accountSize, nowMs), [trades,snapshot,prefs.accountSize,nowMs]);
-  const rows = useMemo(()=>decisions(snapshot,nowMs,prefs,book.available)
-    .filter(r=>prefs.assets.includes(r.symbol)),[snapshot,nowMs,prefs,book.available]);
+  const rows = useMemo(()=>decisions(snapshot,nowMs,prefs,book.available,book)
+    .filter(r=>prefs.assets.includes(r.symbol)),[snapshot,nowMs,prefs,book]);
   const confirmed = rows.filter(r=>r.status==='Confirmed').map(r=>r.signal);
   useEffect(() => {
     if (!alertsEnabled || !Array.isArray(snapshot?.setups)) return;
@@ -358,8 +358,7 @@ export default function App() {
 
 
   const handleSelectSymbol = (sym) => {
-
-    setStopOverride(null);
+    if (sym) setSelectedSymbol(sym);
   };
 
   const handleToggleAlerts = async () => {

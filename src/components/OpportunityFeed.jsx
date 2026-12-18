@@ -70,6 +70,8 @@ export default function OpportunityFeed({
 }) {
   const [expandedId, setExpandedId] = useState(null);
   const [intelTab, setIntelTab] = useState('catalysts');
+  const [catAssetFilter, setCatAssetFilter] = useState('ALL');
+  const [showAllCats, setShowAllCats] = useState(false);
 
   const followed = new Set(prefs.assets || ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD']);
   const visible = (setups || []).filter((s) => followed.has(s.asset));
@@ -465,38 +467,71 @@ export default function OpportunityFeed({
                   <p className="text-muted" style={{ fontSize: 13 }}>
                     Loading live deal flow, macro announcements, and forum chatter...
                   </p>
-                ) : (
-                  pulseItems.map((item) => (
-                    <a
-                      key={item.id}
-                      href={item.link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="intel-news-row"
-                    >
-                      <div className="intel-news-meta mono">
-                        <span className="intel-asset-pill">
-                          {item.assets.slice(0, 2).join(', ')}
-                        </span>
-                        <span
-                          className={`intel-tone-pill ${
-                            item.tone === 'bullish'
-                              ? 'bull'
-                              : item.tone === 'bearish'
-                              ? 'bear'
-                              : ''
-                          }`}
+                ) : (() => {
+                  const filteredPulse = pulseItems.filter(
+                    (it) => catAssetFilter === 'ALL' || (it.assets || []).includes(catAssetFilter)
+                  );
+                  const shown = showAllCats ? filteredPulse.slice(0, 12) : filteredPulse.slice(0, 5);
+                  return (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <select
+                          aria-label="Filter catalysts by market"
+                          className="btn-sm mono"
+                          value={catAssetFilter}
+                          onChange={(e) => setCatAssetFilter(e.target.value)}
                         >
-                          {item.tag}
-                        </span>
-                        <span className="text-muted">
-                          {item.publisher} · {timeAgo(item.ts)}
-                        </span>
+                          <option value="ALL">All markets ({pulseItems.length})</option>
+                          <option value="MACRO">Macro only</option>
+                          {[...followed].map((sym) => (
+                            <option key={sym} value={sym}>
+                              {sym}
+                            </option>
+                          ))}
+                        </select>
+                        {filteredPulse.length > 5 && (
+                          <button
+                            type="button"
+                            className="btn-sm"
+                            onClick={() => setShowAllCats((v) => !v)}
+                          >
+                            {showAllCats ? 'Show fewer' : `Show more (${filteredPulse.length})`}
+                          </button>
+                        )}
                       </div>
-                      <div className="intel-news-title">{item.title}</div>
-                    </a>
-                  ))
-                )}
+                      {shown.map((item) => (
+                        <a
+                          key={item.id}
+                          href={item.link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="intel-news-row"
+                        >
+                          <div className="intel-news-meta mono">
+                            <span className="intel-asset-pill">
+                              {item.assets.slice(0, 2).join(', ')}
+                            </span>
+                            <span
+                              className={`intel-tone-pill ${
+                                item.tone === 'bullish'
+                                  ? 'bull'
+                                  : item.tone === 'bearish'
+                                  ? 'bear'
+                                  : ''
+                              }`}
+                            >
+                              {item.tag}
+                            </span>
+                            <span className="text-muted">
+                              {item.publisher} · {timeAgo(item.ts)}
+                            </span>
+                          </div>
+                          <div className="intel-news-title">{item.title}</div>
+                        </a>
+                      ))}
+                    </>
+                  );
+                })()}
               </div>
             )}
 

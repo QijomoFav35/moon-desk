@@ -497,6 +497,7 @@ export function analyzeChartStructure(asset) {
       demandOb,
       supplyOb,
     },
+    candidates,
     setup: candidates[0] || null,
   };
 }

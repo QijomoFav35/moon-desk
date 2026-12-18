@@ -127,3 +127,58 @@ assert.equal(clockOffset(151900, undefined), 0);
 assert.equal(clockOffset(900000, 900020), 0);
 assert.equal(quality({ ...asset, priceObservedAt: now + 150000 }, now), 'clock skew');
 console.log('Clock agreement and fail-closed tests passed');
+
+import { evaluatePortfolioRisk } from '../shared/risk.js';
+import {
+  strategyLifecycle,
+  bootstrapStats,
+  portfolioVaR,
+  inverseVolWeights,
+  capacityModel,
+  transactionCostAttribution,
+} from '../shared/analytics.js';
+import { SignalStabilityTracker } from '../server/signalTracker.js';
+
+// P0 Aggregate portfolio risk limits & emergency suspension
+const okPort = evaluatePortfolioRisk({ netLossUsd: 10, wagerUsd: 34.48 }, { accountSize: 1000, riskPct: 1, maxPortfolioRiskPct: 3 }, { risk: 15, available: 900, realized: 0, drawdown: 0 });
+assert.equal(okPort.approved, true);
+assert.equal(okPort.remainingRiskUsd, 15);
+
+const overPort = evaluatePortfolioRisk({ netLossUsd: 20, wagerUsd: 60 }, { accountSize: 1000, riskPct: 1, maxPortfolioRiskPct: 3 }, { risk: 15, available: 900, realized: 0, drawdown: 0 });
+assert.equal(overPort.approved, false);
+
+const haltedPort = evaluatePortfolioRisk({ netLossUsd: 5, wagerUsd: 20 }, { accountSize: 1000, riskPct: 1, riskHalted: true }, { risk: 0, available: 1000, realized: 0, drawdown: 0 });
+assert.equal(haltedPort.approved, false);
+
+// P0 Signal stability & competing hypotheses detection
+const tracker = new SignalStabilityTracker();
+const conflictTel = tracker.update(
+  { symbol: 'BTC', price: 45000 },
+  {
+    candidates: [
+      { direction: 'short', pattern: 'liquidity_sweep', status: 'WAITING_CONFIRMATION', triggerPrice: 44800 },
+      { direction: 'long', pattern: 'bos', status: 'WAITING_CONFIRMATION', triggerPrice: 45200 },
+    ],
+  },
+  now,
+);
+assert.equal(conflictTel.hasConflict, true);
+assert.equal(conflictTel.primaryHypothesis.direction, 'short');
+assert.equal(conflictTel.alternativeHypothesis.direction, 'long');
+
+// P1 Strategy lifecycle & bootstrap
+assert.equal(strategyLifecycle({ outOfSample: { trades: 3, expectancyAfterCosts: 0.92 } }).stage, 'EXPERIMENTAL');
+assert.equal(strategyLifecycle({ outOfSample: { trades: 25, expectancyAfterCosts: 0.12 } }).stage, 'HISTORICALLY_VALIDATED');
+const boot = bootstrapStats([0.5, -1, 1.2, 0.8, -0.5, 1.5, 0.3, -0.8]);
+assert.ok(boot.ciLow != null && boot.ciHigh > boot.ciLow && boot.mcP95Dd >= 0);
+
+// P2 VaR, inverse-vol weights, capacity & TCA
+const varRes = portfolioVaR([], {});
+assert.equal(varRes.var95Usd, 0);
+const invW = inverseVolWeights({ BTC: { candles: bars }, ETH: { candles: bars } });
+assert.equal(invW.length, 2);
+const cap = capacityModel({ hyperliquid: { dayVolUsd: 100_000_000 }, orderbook: { bidTotalUsd: 500_000, askTotalUsd: 500_000 } });
+assert.equal(cap.length, 4);
+const tca = transactionCostAttribution([]);
+assert.equal(tca.n, 0);
+console.log('P0 portfolio governance, conflict telemetry, P1 lifecycle/bootstrap, and P2 VaR/capacity/TCA checks passed');

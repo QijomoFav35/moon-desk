@@ -19,6 +19,7 @@ import { PersonalTradeTracker } from './myTrades.js';
 import { OptionsFlowService } from './optionsFlow.js';
 import { CatalystPulseService } from './catalystPulse.js';
 import { FourModuleOrchestrator } from './modules/fourModuleOrchestrator.js';
+import { SignalStabilityTracker } from './signalTracker.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
 import { calculatePosition } from '../shared/fees.js';
@@ -48,6 +49,7 @@ const preMarketBrief = new PreMarketBriefService(store);
 const myTrades = new PersonalTradeTracker(store);
 const optionsFlow = new OptionsFlowService();
 const catalystPulse = new CatalystPulseService();
+const signalTracker = new SignalStabilityTracker();
 const v2Engine = new FourModuleOrchestrator({
   store,
   getMarkets: () => hub.getSnapshot().assets,
@@ -83,12 +85,14 @@ function buildFullPayload(wagerUsd = 100) {
   const stalkingSetups = [];
   for (const [sym, data] of Object.entries(snap.assets)) {
     const structure = analyzeChartStructure(data);
-    assetsWithStructure[sym] = { ...data, structure };
+    const signalTelemetry = signalTracker.update(data, structure, snap.ts);
+    assetsWithStructure[sym] = { ...data, structure, signalTelemetry };
     if (structure?.setup?.status === 'WAITING_CONFIRMATION') {
       stalkingSetups.push({
         asset: sym,
         htfBias4h: structure.htfBias4h,
         htfBias1h: structure.htfBias1h,
+        signalTelemetry,
         ...structure.setup,
       });
     }
@@ -164,6 +168,7 @@ function buildFullPayload(wagerUsd = 100) {
   return {
     ts: snap.ts,
     conflicts,
+    funnel: v2Engine.getFunnel(),
     stale: snap.stale,
     rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
@@ -196,7 +201,10 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/track-record', (_req, res) => {
-  res.json(trackRecord.getSummary());
+  res.json({
+    ...trackRecord.getSummary(),
+    funnel: v2Engine.getFunnel(),
+  });
 });
 
 app.get('/api/trends', (_req, res) => {

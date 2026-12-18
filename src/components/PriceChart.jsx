@@ -23,7 +23,14 @@ const TF_OPTIONS = [
 export default function PriceChart({ asset, opportunity, customSetup, preview, linked = false }) {
   const canvasRef = useRef(null);
   const [timeframe, setTimeframe] = useState('5m');
-  const [width,resize] = useState(0);
+  const [width, resize] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(48);
+  const [panOffset, setPanOffset] = useState(0); // bars back from live edge
+  const [yScalePad, setYScalePad] = useState(0.09);
+  const [showEma, setShowEma] = useState(true);
+  const [showVwap, setShowVwap] = useState(true);
+  const [showStructure, setShowStructure] = useState(true);
+  const dragRef = useRef({ active: false, startX: 0, startPan: 0 });
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !window.ResizeObserver) return;
@@ -45,13 +52,23 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
     channel.current?.postMessage(time);
   };
 
-  const candles = useMemo(() => {
+  const allCandles = useMemo(() => {
     if (timeframe === '1h' && asset?.candles1h?.length) {
-      return asset.candles1h.slice(-48);
+      return asset.candles1h;
     }
     const tf = TF_OPTIONS.find((t) => t.key === timeframe) || TF_OPTIONS[0];
-    return groupBars(asset?.candles || [], tf.group).slice(-60);
+    return groupBars(asset?.candles || [], tf.group);
   }, [asset?.candles, asset?.candles1h, timeframe]);
+
+  const candles = useMemo(() => {
+    if (!allCandles.length) return [];
+    const count = Math.max(15, Math.min(allCandles.length, visibleCount));
+    const maxPan = Math.max(0, allCandles.length - count);
+    const clampedPan = Math.max(0, Math.min(maxPan, panOffset));
+    const end = allCandles.length - clampedPan;
+    const start = Math.max(0, end - count);
+    return allCandles.slice(start, end);
+  }, [allCandles, visibleCount, panOffset]);
   const hoverIdx = candleAt(candles,hoverTime,TF_OPTIONS.find(t=>t.key===timeframe).group*300000);
 
   useEffect(() => {
@@ -95,8 +112,8 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
     }
 
     const range = maxP - minP || asset.price * 0.01 || 1;
-    minP -= range * 0.09;
-    maxP += range * 0.09;
+    minP -= range * yScalePad;
+    maxP += range * yScalePad;
 
     const yFor = (p) => pad.top + ((maxP - p) / (maxP - minP)) * priceH;
     const xStep = plotW / Math.max(1, candles.length);
@@ -269,7 +286,7 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
     }
 
     // Automated Chart Structure Drawings: Unmitigated FVGs, Order Blocks, and Liquidity Pools
-    const struct = asset.structure;
+    const struct = showStructure ? asset.structure : null;
     if (struct) {
       // 1. Fair Value Gap (FVG) shaded bands
       const plotW = w - pad.left - pad.right;
@@ -360,14 +377,43 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
       ctx.stroke();
       ctx.restore();
     }
-  }, [asset, candles, opportunity, customSetup, preview, hoverIdx, width]);
+  }, [asset, candles, opportunity, customSetup, preview, hoverIdx, width, yScalePad, showEma, showVwap, showStructure]);
+
+  const handleWheel = (e) => {
+    if (!allCandles.length) return;
+    e.preventDefault();
+    if (e.shiftKey) {
+      setYScalePad((p) => Math.max(0.02, Math.min(0.45, Number((p + (e.deltaY > 0 ? 0.03 : -0.03)).toFixed(2)))));
+      return;
+    }
+    const delta = e.deltaY > 0 ? 6 : -6;
+    setVisibleCount((c) => Math.max(15, Math.min(Math.max(48, allCandles.length), c + delta)));
+  };
+
+  const handleMouseDown = (e) => {
+    dragRef.current = { active: true, startX: e.clientX, startPan: panOffset };
+  };
+
+  const handleMouseUp = () => {
+    dragRef.current.active = false;
+  };
 
   const handleMouseMove = (e) => {
     const canvas = canvasRef.current;
     if (!canvas || !candles.length) return;
     const rect = canvas.getBoundingClientRect();
+    const plotW = Math.max(1, rect.width - 131);
+
+    if (dragRef.current.active) {
+      const dx = e.clientX - dragRef.current.startX;
+      const barPx = plotW / Math.max(1, candles.length);
+      const shiftBars = Math.round(dx / Math.max(4, barPx));
+      const maxPan = Math.max(0, allCandles.length - Math.min(allCandles.length, visibleCount));
+      setPanOffset(Math.max(0, Math.min(maxPan, dragRef.current.startPan + shiftBars)));
+      return;
+    }
+
     const x = e.clientX - rect.left - 8;
-    const plotW = rect.width - 131;
     if (x < 0 || x > plotW) {
       point(null);
       return;
@@ -396,14 +442,38 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
                 key={t.key}
                 type="button"
                 className={`tf-btn ${timeframe === t.key ? 'active' : ''}`}
-                onClick={() => setTimeframe(t.key)}
+                onClick={() => {
+                  setTimeframe(t.key);
+                  setPanOffset(0);
+                }}
               >
                 {t.key}
               </button>
             ))}
+            <button
+              type="button"
+              className={`tf-btn ${showStructure ? 'active' : ''}`}
+              onClick={() => setShowStructure((v) => !v)}
+              title="Toggle FVG & Liquidity overlays"
+            >
+              Zones
+            </button>
+            {(panOffset > 0 || visibleCount !== 48 || yScalePad !== 0.09) && (
+              <button
+                type="button"
+                className="tf-btn"
+                onClick={() => {
+                  setVisibleCount(48);
+                  setPanOffset(0);
+                  setYScalePad(0.09);
+                }}
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
-        <div className="mono" style={{ fontSize: 24, fontWeight: 500 }}>
+        <div className="mono" style={{ fontSize: 27, fontWeight: 600, letterSpacing: '-0.02em' }}>
           {fmtPrice(asset.price)}{' '}
           <span
             style={{ fontSize: 12.5 }}
@@ -437,8 +507,15 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
 
       <div
         className="chart-canvas-wrap"
+        style={{ cursor: dragRef.current.active ? 'grabbing' : 'crosshair' }}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseUp={handleMouseUp}
         onMouseMove={handleMouseMove}
-        onMouseLeave={() => point(null)}
+        onMouseLeave={() => {
+          dragRef.current.active = false;
+          point(null);
+        }}
       >
         <canvas ref={canvasRef} />
       </div>

@@ -1,7 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { fmtUsd as usd, fmtPrice as px } from '../utils/format';
-import { sizePlan } from '../../shared/risk';
-import { correlation, study } from '../../shared/analytics';
+import { sizePlan, evaluatePortfolioRisk } from '../../shared/risk';
+import {
+  correlation,
+  study,
+  strategyLifecycle,
+  bootstrapStats,
+  portfolioVaR,
+  inverseVolWeights,
+  capacityModel,
+  transactionCostAttribution,
+} from '../../shared/analytics';
 import PriceChart from './PriceChart';
 import SharpFlowPanel from './SharpFlowPanel';
 import WhaleAndBook from './WhaleAndBook';
@@ -12,6 +21,19 @@ import PaperJournal from './PaperJournal';
 
 const fixed = (n) => (Number.isFinite(n) ? n.toFixed(2) : '—');
 const rank = ['Confirmed', 'Forming', 'Waiting', 'Blocked'];
+const PATTERN_LABELS = {
+  liquidity_sweep: 'Liquidity Sweep',
+  bos: 'Break of Structure',
+  double_top_bottom: 'Double Top / Bottom',
+  range_flag_breakout: 'Range / Flag Breakout',
+};
+const formatPattern = (p) => PATTERN_LABELS[p] || p || '—';
+const formatAgeShort = (ms) => {
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const m = Math.floor(ms / 60000);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+};
 function Facts({ items }) {
   return (
     <dl className="facts">
@@ -29,7 +51,7 @@ function Age({ time, now }) {
   return time ? Math.max(0, Math.floor((now - time) / 1000)) + 's' : 'Unknown';
 }
 
-export function Scanner({ rows, select }) {
+export function Scanner({ rows, select, selected }) {
   const [key, sort] = useState('status');
   const [reverse, flip] = useState(false);
   const cols = {
@@ -38,20 +60,42 @@ export function Scanner({ rows, select }) {
     bias: 'Bias',
     price: 'Last',
     move: 'Change',
-    one: '1H',
-    four: '4H',
+    trigDelta: 'Trigger Δ',
     passed: 'Checks',
     rr: 'Net R:R',
-    feed: 'Quote',
+    flowLabel: 'Flow',
+    ageMs: 'Age',
+    blocker: 'Blocker',
   };
-  const data = rows.map((r) => ({
-    ...r,
-    price: r.asset.price,
-    move: r.asset.changePct,
-    one: r.signal?.htfBias1h ?? r.asset.structure?.htfBias1h,
-    four: r.signal?.htfBias4h ?? r.asset.structure?.htfBias4h,
-    rr: r.plan?.netRR,
-  }));
+  const data = rows.map((r) => {
+    const tel = r.asset?.signalTelemetry;
+    const hlLean = r.asset?.hyperliquid?.sharpLeanPct || 0;
+    const flowAligned =
+      (r.bias === 'long' && hlLean >= 18) || (r.bias === 'short' && hlLean <= -18);
+    const flowOpposed =
+      (r.bias === 'long' && hlLean <= -18) || (r.bias === 'short' && hlLean >= 18);
+    const flowLabel = flowAligned ? 'Aligned' : flowOpposed ? 'Opposed' : Math.abs(hlLean) >= 18 ? 'Mixed' : 'Neutral';
+    const blocker =
+      r.status === 'Blocked'
+        ? r.reason || 'Restricted'
+        : r.status === 'Forming'
+        ? tel?.hasConflict
+          ? 'Conflict'
+          : '5m close'
+        : r.status === 'Waiting'
+        ? 'No trigger'
+        : 'Eligible';
+    return {
+      ...r,
+      price: r.asset.price,
+      move: r.asset.changePct,
+      trigDelta: tel?.triggerDistancePct ?? null,
+      rr: r.plan?.netRR,
+      flowLabel,
+      ageMs: tel?.ageMs ?? 0,
+      blocker,
+    };
+  });
   const value = (r) => (key === 'status' ? rank.indexOf(r.status) : (r[key] ?? ''));
   data.sort(
     (a, b) =>
@@ -62,54 +106,101 @@ export function Scanner({ rows, select }) {
       b.passed - a.passed,
   );
   return (
-    <div className="scanner">
-      <table>
-        <thead>
-          <tr>
-            {Object.entries(cols).map(([k, label]) => (
-              <th key={k}>
-                <button
-                  onClick={() => {
-                    flip(k === key ? !reverse : false);
-                    sort(k);
-                  }}
-                >
-                  {label}
-                  {k === key && (reverse ? ' ↓' : ' ↑')}
-                </button>
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.map((r) => (
-            <tr key={r.symbol} onClick={() => select(r.symbol)}>
-              <td>
-                <button>{r.symbol}</button>
-              </td>
-              <td className={'state ' + r.status}>{r.status}</td>
-              <td>{r.bias}</td>
-              <td>{px(r.price)}</td>
-              <td className={r.move < 0 ? 'text-bear' : 'text-bull'}>
-                {r.price ? fixed(r.move) + '%' : '—'}
-              </td>
-              <td>{r.one || '—'}</td>
-              <td>{r.four || '—'}</td>
-              <td>
-                {r.passed}/{r.gates.length}
-              </td>
-              <td>{fixed(r.rr)}</td>
-              <td>{r.feed}</td>
+    <div className="scanner-wrap">
+      <div className="scanner desktop-scanner">
+        <table>
+          <thead>
+            <tr>
+              {Object.entries(cols).map(([k, label]) => (
+                <th key={k}>
+                  <button
+                    onClick={() => {
+                      flip(k === key ? !reverse : false);
+                      sort(k);
+                    }}
+                  >
+                    {label}
+                    {k === key && (reverse ? ' ↓' : ' ↑')}
+                  </button>
+                </th>
+              ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {data.map((r) => (
+              <tr
+                key={r.symbol}
+                className={selected === r.symbol ? 'selected-row' : ''}
+                onClick={() => select(r.symbol)}
+              >
+                <td>
+                  <button type="button">{r.symbol}</button>
+                </td>
+                <td className={'state ' + r.status}>{r.status}</td>
+                <td>{r.bias}</td>
+                <td>{px(r.price)}</td>
+                <td className={r.move < 0 ? 'text-bear' : 'text-bull'}>
+                  {r.price ? fixed(r.move) + '%' : '—'}
+                </td>
+                <td>{r.trigDelta != null ? r.trigDelta.toFixed(2) + '%' : '—'}</td>
+                <td>
+                  {r.passed}/{r.gates.length}
+                </td>
+                <td className={r.status === 'Blocked' ? 'dimmed-rr' : ''}>
+                  {r.status === 'Blocked' ? '—' : fixed(r.rr)}
+                </td>
+                <td>{r.flowLabel}</td>
+                <td>{formatAgeShort(r.ageMs)}</td>
+                <td className="blocker-cell" title={r.blocker}>
+                  {r.blocker.length > 26 ? r.blocker.slice(0, 26) + '…' : r.blocker}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* P1: Dedicated Zero-Horizontal-Scroll Mobile Opportunity Cards (<= 720px) */}
+      <div className="mobile-scanner-cards">
+        {data.map((r) => (
+          <button
+            type="button"
+            key={'m-' + r.symbol}
+            className={`mobile-opp-row ${selected === r.symbol ? 'selected-row' : ''}`}
+            onClick={() => select(r.symbol)}
+          >
+            <div className="mobile-opp-top">
+              <div className="mobile-opp-left">
+                <strong>{r.symbol}</strong>
+                <span className={'state ' + r.status}>{r.status}</span>
+              </div>
+              <div className="mobile-opp-right mono">
+                <span>{px(r.price)}</span>
+                <span className={r.move < 0 ? 'text-bear' : 'text-bull'}>
+                  {r.price ? (r.move >= 0 ? '+' : '') + fixed(r.move) + '%' : '—'}
+                </span>
+              </div>
+            </div>
+            <div className="mobile-opp-meta mono">
+              <span>{String(r.bias).toUpperCase()}</span>
+              <span>
+                {r.passed}/{r.gates.length} checks
+              </span>
+              <span className={r.status === 'Blocked' ? 'dimmed-rr' : ''}>
+                {r.status === 'Blocked' ? 'Blocked' : r.rr ? fixed(r.rr) + 'R' : '—'}
+              </span>
+              <span>{r.blocker.length > 22 ? r.blocker.slice(0, 22) + '…' : r.blocker}</span>
+            </div>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
 
 function Research({ performance, bps }) {
   const [rules, saveRules] = useState([]);
+  const [funnel, saveFunnel] = useState(null);
   const [records, set] = useState(null);
   const [error, fail] = useState(false);
   const [id, pick] = useState('');
@@ -122,14 +213,20 @@ function Research({ performance, bps }) {
     fail(false);
     fetch('/api/v2/status', { signal: ctrl.signal })
       .then((r) => r.json())
-      .then((d) => saveRules(d.enabledSetups || []))
+      .then((d) => {
+        saveRules(d.enabledSetups || []);
+        if (d.funnel) saveFunnel(d.funnel);
+      })
       .catch(() => saveRules([]));
     fetch('/api/track-record', { signal: ctrl.signal })
       .then((r) => {
         if (!r.ok) throw Error();
         return r.json();
       })
-      .then((r) => set(r.setups))
+      .then((r) => {
+        set(r.setups);
+        if (r.funnel) saveFunnel(r.funnel);
+      })
       .catch(() => {
         if (!ctrl.signal.aborted) fail(true);
       });
@@ -192,10 +289,10 @@ function Research({ performance, bps }) {
                     'Asset',
                     'Window',
                     'Pattern',
-                    'Training n',
-                    'Mean R',
+                    'Lifecycle',
+                    'Train n',
                     'Holdout n',
-                    'Mean R',
+                    'OOS Mean R',
                     'Drawdown R',
                   ].map((v, i) => (
                     <th key={i}>{v}</th>
@@ -203,21 +300,52 @@ function Research({ performance, bps }) {
                 </tr>
               </thead>
               <tbody>
-                {rules.map((r) => (
-                  <tr key={r.asset + r.timeframe + r.pattern}>
-                    <td>{r.asset}</td>
-                    <td>{r.timeframe}</td>
-                    <td>{r.pattern}</td>
-                    <td>{r.inSample?.trades}</td>
-                    <td>{fixed(r.inSample?.avgR)}</td>
-                    <td>{r.outOfSample?.trades}</td>
-                    <td>{fixed(r.outOfSample?.avgR)}</td>
-                    <td>{fixed(r.outOfSample?.maxDrawdownR)}</td>
-                  </tr>
-                ))}
+                {rules.map((r) => {
+                  const lc = strategyLifecycle(r);
+                  return (
+                    <tr key={r.asset + r.timeframe + r.pattern}>
+                      <td>{r.asset}</td>
+                      <td>{r.timeframe}</td>
+                      <td>{formatPattern(r.pattern)}</td>
+                      <td className={lc.color === 'bull' ? 'text-bull' : lc.color === 'bear' ? 'text-bear' : 'text-amber'}>
+                        {lc.label}
+                      </td>
+                      <td>{r.inSample?.trades}</td>
+                      <td>{r.outOfSample?.trades}</td>
+                      <td>{fixed(r.outOfSample?.avgR)}</td>
+                      <td>{fixed(r.outOfSample?.maxDrawdownR)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
+        </details>
+      )}
+      {performance && funnel && (
+        <details open>
+          <summary>Diagnostic Publication Funnel (Live Engine)</summary>
+          <Facts
+            items={{
+              'Markets evaluated': funnel.marketsEvaluated,
+              'Patterns detected': funnel.patternsDetected,
+              'Historical qualified': funnel.historicalQualified,
+              'Positioning / news confirmed': funnel.positioningOrNewsConfirmed,
+              'Data quality passed': funnel.dataQualityPassed,
+              'Risk approved': funnel.riskApproved,
+              'Signals published': funnel.signalsPublished,
+              'Outcomes evaluated': funnel.outcomesEvaluated,
+            }}
+          />
+          {funnel.rejections?.length > 0 && (
+            <div style={{ marginTop: 8 }}>
+              {funnel.rejections.slice(0, 6).map((rej, idx) => (
+                <p key={rej.asset + idx} className="mono" style={{ fontSize: 12 }}>
+                  <strong>{rej.asset}</strong> · {rej.reason}
+                </p>
+              ))}
+            </div>
+          )}
         </details>
       )}
       {error ? (
@@ -378,7 +506,8 @@ export default function Terminal({
   const valid = status === 'Confirmed';
   const custom = scenario?.symbol === symbol ? scenario : null;
   const plan = custom ? sizePlan(custom, prefs, book.available, custom) : valid ? current.plan : null;
-  const match = rows.filter((r) => r.symbol.includes(query.toUpperCase()));
+  const cleanQuery = query.replace(/^\/+/, '').trim().toUpperCase();
+  const match = rows.filter((r) => r.symbol.includes(cleanQuery));
   const panes = {
     Scanner: <Scanner rows={rows} select={choose} />,
     Positioning: <SharpFlowPanel asset={asset} opportunity={opp} />,
@@ -602,11 +731,37 @@ export default function Terminal({
               <h2 className={'state ' + status}>
                 {status} · {current.bias}
               </h2>
+              {asset.signalTelemetry?.hasConflict && (
+                <div className="conflict-box mono">
+                  <div><strong>CONFLICT DETECTED</strong> · Execution Blocked</div>
+                  <div>
+                    Primary: {asset.signalTelemetry.primaryHypothesis?.direction?.toUpperCase()} ·{' '}
+                    {formatPattern(asset.signalTelemetry.primaryHypothesis?.pattern)}
+                  </div>
+                  <div>
+                    Alternative: {asset.signalTelemetry.alternativeHypothesis?.direction?.toUpperCase()} ·{' '}
+                    {formatPattern(asset.signalTelemetry.alternativeHypothesis?.pattern)}
+                  </div>
+                  {asset.signalTelemetry.lastChangeReason && (
+                    <div>Last change: {asset.signalTelemetry.lastChangeReason}</div>
+                  )}
+                </div>
+              )}
               <p>{reason || signal?.confirmationRule || 'Waiting for a qualifying strategy signal.'}</p>
               {signal && (
                 <p>
-                  {signal.pattern} · Invalidation {px(signal.stop)}
+                  {formatPattern(signal.pattern)} · Invalidation {px(signal.stop)}
                 </p>
+              )}
+              {asset.signalTelemetry && (
+                <Facts
+                  items={{
+                    'Setup age': formatAgeShort(asset.signalTelemetry.ageMs),
+                    '5m close': `${asset.signalTelemetry.confirmationCountdownSec}s`,
+                    Stability: `${asset.signalTelemetry.stabilityScore}/100`,
+                    '1h flips': asset.signalTelemetry.transitionsIn1h,
+                  }}
+                />
               )}
               <details>
                 <summary>
@@ -727,66 +882,139 @@ export default function Terminal({
           {panes[tab]}
         </>
       ) : page === 'Risk' ? (
-        <section className="pane">
-          <h2>Paper portfolio</h2>
-          <Facts
-            items={{
-              Gross: usd(book.gross),
-              'Free margin': usd(book.available),
-              Realized: usd(book.realized),
-              'Closed drawdown': usd(book.drawdown),
-              'Parallel shock': usd((book.net * shock) / 100),
-              'Adverse move': usd((-book.gross * Math.abs(shock)) / 100),
-            }}
-          />
-          <label>
-            Stress move {shock}%{' '}
-            <input
-              type="range"
-              min="-20"
-              max="20"
-              value={shock}
-              onChange={(e) => stress(+e.target.value)}
-            />
-          </label>
-          <label>
-            Round-trip slippage (bps){' '}
-            <input
-              type="number"
-              min="0"
-              max="1000"
-              value={prefs.slippageBps || 0}
-              onChange={(e) => set({ slippageBps: Math.min(1000, Math.max(0, +e.target.value)) })}
-            />
-          </label>
-          <p>
-            Linear shocks on entry notional, before exits and costs. Free margin reserves opening fees
-            and deducts realized losses. Slippage changes apply to new plans.
-          </p>
-          <h3>Gross by asset class</h3>
-          {Object.entries(book.groups).map(([k, v]) => (
-            <p key={k}>
-              {k} · {usd(v)} · {fixed((100 * v) / book.gross)}%
-            </p>
-          ))}
-          <h3>Remaining modeled loss capacity</h3>
-          <p>
-            {usd(Math.max(0, prefs.accountSize - book.risk))} of initial equity after losses at stops. A
-            simultaneous gap can exceed that estimate.
-          </p>
-          <h3>Correlation with {symbol} · aligned 5m returns</h3>
-          {rows
-            .filter((r) => r.symbol !== symbol)
-            .map((r) => {
-              const c = correlation(asset.candles, r.asset.candles);
-              return (
-                <p key={r.symbol}>
-                  {r.symbol}　{c ? fixed(c.value) + ' · ' + c.n + ' pairs' : 'Insufficient overlap'}
-                </p>
-              );
-            })}
-          <PaperJournal {...journal} />
-        </section>
+        (() => {
+          const portLimits = evaluatePortfolioRisk(null, prefs, book);
+          const varStats = portfolioVaR(journal?.trades || [], snapshot?.assets);
+          const invWeights = inverseVolWeights(snapshot?.assets);
+          const capTable = capacityModel(asset);
+          const tca = transactionCostAttribution(journal?.trades || []);
+          return (
+            <section className="pane">
+              <div className="tools" style={{ justifyContent: 'space-between' }}>
+                <h2>Portfolio Risk &amp; Governance</h2>
+                <button
+                  type="button"
+                  className={prefs.riskHalted ? 'btn-sm alert-active' : 'btn-sm'}
+                  onClick={() => set({ riskHalted: !prefs.riskHalted })}
+                >
+                  {prefs.riskHalted ? 'EMERGENCY HALT ACTIVE (Resume)' : 'Emergency Halt'}
+                </button>
+              </div>
+              <Facts
+                items={{
+                  'Account equity': usd(portLimits.equity),
+                  'Portfolio risk budget': `${usd(portLimits.portfolioBudgetUsd)} (${portLimits.maxPortfolioRiskPct}%)`,
+                  'Open risk at stops': usd(portLimits.openRiskUsd),
+                  'Remaining risk budget': usd(portLimits.remainingRiskUsd),
+                  'Free margin': usd(book.available),
+                  'Closed drawdown': usd(book.drawdown),
+                  '4h Parametric VaR (95%)': usd(varStats.var95Usd),
+                  '4h Expected Shortfall': usd(varStats.cvar95Usd),
+                }}
+              />
+              <div className="tools" style={{ flexWrap: 'wrap', gap: 12 }}>
+                <label>
+                  Max portfolio risk (%){' '}
+                  <input
+                    type="number"
+                    min="0.5"
+                    max="25"
+                    step="0.5"
+                    value={prefs.maxPortfolioRiskPct ?? 3}
+                    onChange={(e) => set({ maxPortfolioRiskPct: Math.max(0.5, +e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Daily loss limit (%){' '}
+                  <input
+                    type="number"
+                    min="0.5"
+                    max="20"
+                    step="0.5"
+                    value={prefs.dailyLossLimitPct ?? 3}
+                    onChange={(e) => set({ dailyLossLimitPct: Math.max(0.5, +e.target.value) })}
+                  />
+                </label>
+                <label>
+                  Stress move {shock}%{' '}
+                  <input
+                    type="range"
+                    min="-20"
+                    max="20"
+                    value={shock}
+                    onChange={(e) => stress(+e.target.value)}
+                  />
+                </label>
+                <label>
+                  Round-trip slippage (bps){' '}
+                  <input
+                    type="number"
+                    min="0"
+                    max="1000"
+                    value={prefs.slippageBps || 0}
+                    onChange={(e) =>
+                      set({ slippageBps: Math.min(1000, Math.max(0, +e.target.value)) })
+                    }
+                  />
+                </label>
+              </div>
+              <p>
+                Parametric VaR/CVaR scales aligned 5m log-return sigma to a 4h horizon (assumes normal tails;
+                simultaneous gaps can exceed modeled limits).
+              </p>
+
+              <h3>Transaction Cost Attribution (Closed Paper Trades · n={tca.n})</h3>
+              <Facts
+                items={{
+                  'Gross P&L': usd(tca.grossPnlUsd),
+                  'Open fees (1%)': usd(-tca.openFeesUsd),
+                  'Variable ROI fees': usd(-tca.roiFeesUsd),
+                  'Modeled slippage': usd(-tca.slippageUsd),
+                  'Net realized P&L': usd(tca.netPnlUsd),
+                }}
+              />
+
+              {capTable.length > 0 && (
+                <>
+                  <h3>Capacity &amp; Market Impact · {symbol}</h3>
+                  <Facts
+                    items={Object.fromEntries(
+                      capTable.map((c) => [
+                        usd(c.sizeUsd),
+                        `${c.impactBps} bps (${c.rating})`,
+                      ])
+                    )}
+                  />
+                </>
+              )}
+
+              {invWeights.length > 0 && (
+                <>
+                  <h3>Inverse-Volatility Portfolio Weights</h3>
+                  <p className="mono" style={{ fontSize: 12 }}>
+                    {invWeights
+                      .slice(0, 8)
+                      .map((w) => `${w.symbol} ${w.weightPct}%`)
+                      .join(' · ')}
+                  </p>
+                </>
+              )}
+
+              <h3>Correlation with {symbol} · aligned 5m returns</h3>
+              {rows
+                .filter((r) => r.symbol !== symbol)
+                .map((r) => {
+                  const c = correlation(asset.candles, r.asset.candles);
+                  return (
+                    <p key={r.symbol}>
+                      {r.symbol}　{c ? fixed(c.value) + ' · ' + c.n + ' pairs' : 'Insufficient overlap'}
+                    </p>
+                  );
+                })}
+              <PaperJournal {...journal} />
+            </section>
+          );
+        })()
       ) : (
         <Research performance={page === 'Performance'} bps={prefs.slippageBps || 0} />
       )}
