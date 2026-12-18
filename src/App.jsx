@@ -168,21 +168,38 @@ export default function App() {
     let ws;
     let reconnectTimer;
     let alive = true;
+    let lastWsMsgTs = Date.now();
 
-    fetch('/api/snapshot')
-      .then((r) => r.json())
-      .then((d) => {
-        if (alive) setSnapshot(d);
-      })
-      .catch(() => {});
+    const fetchLatestSnapshot = () => {
+      fetch('/api/snapshot', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (alive && d) setSnapshot(d);
+        })
+        .catch(() => {});
+    };
 
     const connect = () => {
+      if (!alive) return;
+      clearTimeout(reconnectTimer);
+      try {
+        if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+          ws.close();
+        }
+      } catch {
+        // ignore
+      }
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      ws.onopen = () => alive && setWsConnected(true);
+      ws.onopen = () => {
+        if (!alive) return;
+        lastWsMsgTs = Date.now();
+        setWsConnected(true);
+      };
       ws.onmessage = (ev) => {
         try {
           const parsed = JSON.parse(ev.data);
+          lastWsMsgTs = Date.now();
           if (alive) setSnapshot(parsed);
         } catch {
           // ignore
@@ -196,10 +213,41 @@ export default function App() {
       ws.onerror = () => ws.close();
     };
 
+    // Initial load + live WebSocket
+    fetchLatestSnapshot();
     connect();
+
+    // Background auto-refresh safety net (every 15s) + silent-WS stall watchdog
+    const bgRefreshId = setInterval(() => {
+      if (!alive) return;
+      fetchLatestSnapshot();
+      if (Date.now() - lastWsMsgTs > 15000) {
+        connect();
+      }
+    }, 15000);
+
+    // Instant refresh when user switches back to tab, wakes device, or regains network
+    const handleWake = () => {
+      if (!alive) return;
+      if (document.visibilityState === 'visible') {
+        fetchLatestSnapshot();
+        if (!ws || ws.readyState !== WebSocket.OPEN || Date.now() - lastWsMsgTs > 10000) {
+          connect();
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('focus', handleWake);
+    window.addEventListener('online', handleWake);
+
     return () => {
       alive = false;
       clearTimeout(reconnectTimer);
+      clearInterval(bgRefreshId);
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('focus', handleWake);
+      window.removeEventListener('online', handleWake);
       if (ws) ws.close();
     };
   }, []);
