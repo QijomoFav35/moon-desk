@@ -3,6 +3,7 @@ import { whaleFlowSignal } from './whaleFlowSignal.js';
 import { sentimentSignal } from './sentimentSignal.js';
 import { macroSignal } from './macroSignal.js';
 import { stockModelSignal } from './stockModelSignal.js';
+import { eventGuardSignal } from './eventGuardSignal.js';
 
 /**
  * Signal Registry:
@@ -10,6 +11,7 @@ import { stockModelSignal } from './stockModelSignal.js';
  * { asset, signalId, direction: "long" | "short" | "avoid", score: 0-100, reason, sources: [], timestamp }
  */
 export const SIGNAL_MODULES = [
+  eventGuardSignal,
   trendSignal,
   whaleFlowSignal,
   sentimentSignal,

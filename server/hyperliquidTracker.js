@@ -60,6 +60,12 @@ export class HyperliquidTracker {
         sharpLeanPct: 0,
         sharpsScanned: 0,
         topPositions: [],
+        liquidationZones: {
+          nearestLongLiq: null,
+          nearestShortLiq: null,
+          longLiqCount: 0,
+          shortLiqCount: 0,
+        },
         updatedAt: null,
       };
       this.oiHistory[sym] = [];
@@ -290,11 +296,13 @@ export class HyperliquidTracker {
                 bucket.shortUsd += val;
                 bucket.shortCount += 1;
               }
+              const liqPx = parseFloat(p.liquidationPx || 0);
               bucket.positions.push({
                 wallet: `${addr.slice(0, 6)}...${addr.slice(-4)}`,
                 side,
                 usdValue: Math.round(val),
                 entryPx: parseFloat(p.entryPx || 0),
+                liquidationPx: Number.isFinite(liqPx) && liqPx > 0 ? Number(liqPx.toFixed(2)) : null,
                 unrealizedPnl: Math.round(parseFloat(p.unrealizedPnl || 0)),
               });
             }
@@ -317,6 +325,20 @@ export class HyperliquidTracker {
       entry.topPositions = bucket.positions
         .sort((a, b) => b.usdValue - a.usdValue)
         .slice(0, 5);
+
+      const refPx = entry.markPx || entry.oraclePx || 0;
+      const longLiqs = bucket.positions
+        .filter((x) => x.side === 'LONG' && x.liquidationPx && refPx > 0 && x.liquidationPx < refPx && x.liquidationPx > refPx * 0.75)
+        .sort((a, b) => b.liquidationPx - a.liquidationPx);
+      const shortLiqs = bucket.positions
+        .filter((x) => x.side === 'SHORT' && x.liquidationPx && refPx > 0 && x.liquidationPx > refPx && x.liquidationPx < refPx * 1.25)
+        .sort((a, b) => a.liquidationPx - b.liquidationPx);
+      entry.liquidationZones = {
+        nearestLongLiq: longLiqs[0]?.liquidationPx || null,
+        nearestShortLiq: shortLiqs[0]?.liquidationPx || null,
+        longLiqCount: longLiqs.length,
+        shortLiqCount: shortLiqs.length,
+      };
 
       const hist = this.sharpNetHistory[sym];
       hist.push({ ts: now, net });

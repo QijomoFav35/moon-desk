@@ -271,6 +271,57 @@ export class TelegramWatcher {
     }
   }
 
+  async sendPreMarketBrief(brief) {
+    if (!this.isConfigured() || !brief?.items?.length) return;
+    const lines = [
+      `<b>Moon Desk — 8:30 AM ET Overnight Sharp Brief (${brief.nyDate})</b>`,
+      '',
+    ];
+    for (const item of brief.items.slice(0, 5)) {
+      const gap = `${item.gapPct >= 0 ? '+' : ''}${item.gapPct}%`;
+      const deltaM = item.sharpDelta4hUsd
+        ? ` (${item.sharpDelta4hUsd >= 0 ? '+' : '-'}$${(Math.abs(item.sharpDelta4hUsd) / 1e6).toFixed(1)}M 4h)`
+        : '';
+      const modelTxt = item.modelVote
+        ? ` | Model: <b>${item.modelVote.direction.toUpperCase()}</b>`
+        : '';
+      lines.push(
+        `• <b>${item.symbol}</b> ${fmtP(item.price)} (${gap}) — Sharps: <b>${item.sharpSide}</b> ${item.sharpLeanPct}%${deltaM}${modelTxt}`
+      );
+    }
+    return this.sendMessage(lines.join('\n'));
+  }
+
+  sendMyTradeAlert({ type, trade, livePrice, reason }) {
+    if (!this.isConfigured() || !trade) return;
+    const dir = trade.direction.toUpperCase();
+    if (type === 'TARGET_HIT') {
+      this._safeSend(
+        [
+          `<b>MY TRADE TARGET HIT: ${trade.asset} ${dir}</b>`,
+          `Reached <b>${fmtP(livePrice)}</b> (Target ${fmtP(trade.target)})`,
+          `Entry: ${fmtP(trade.entry)} | P&amp;L: <b>+${trade.pnlPct}%</b>`,
+        ].join('\n')
+      );
+    } else if (type === 'STOPPED_OUT') {
+      this._safeSend(
+        [
+          `<b>MY TRADE STOPPED OUT: ${trade.asset} ${dir}</b>`,
+          `Hit stop at <b>${fmtP(livePrice)}</b> (Stop ${fmtP(trade.stop)})`,
+          `Entry: ${fmtP(trade.entry)} | P&amp;L: <b>${trade.pnlPct}%</b>`,
+        ].join('\n')
+      );
+    } else if (type === 'THESIS_FLIP') {
+      this._safeSend(
+        [
+          `<b>MY TRADE EXIT WARNING: ${trade.asset} ${dir}</b>`,
+          `Current price: <b>${fmtP(livePrice)}</b> (Open P&amp;L: ${trade.pnlPct >= 0 ? '+' : ''}${trade.pnlPct}%)`,
+          reason || 'Market flow flipped against your open position — review your stop or close early.',
+        ].join('\n')
+      );
+    }
+  }
+
   _safeSend(text) {
     this.sendMessage(text).catch((err) => {
       console.error('[Telegram] Send failed:', err.message);

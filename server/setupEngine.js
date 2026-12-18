@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { runAllSignals } from './signals/index.js';
+import { calculatePosition } from '../shared/fees.js';
 
 const ASSET_RISK_DEFAULTS = {
   BTC: { minStopPct: 0.75, minTargetPct: 2.0, rr: 2.6, ttlMs: 4 * 60 * 60 * 1000 },
@@ -43,10 +44,10 @@ const CONFIDENCE_RANK = { high: 3, medium: 2, low: 1 };
  *   If a sensible stop cannot be computed, the setup is NOT published (returns null).
  * - "avoid" warnings carry no trade levels (entry/stop/target are null) and always have an expiry.
  */
-export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets }) {
+export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets, eventGuard }) {
   if (!asset?.symbol || !asset?.price || asset.price <= 0) return null;
 
-  const signals = runAllSignals({ asset, benchmarks, dailyBenchmarks, allAssets });
+  const signals = runAllSignals({ asset, benchmarks, dailyBenchmarks, allAssets, eventGuard });
   if (!signals.length) return null;
 
   const now = Date.now();
@@ -107,14 +108,52 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
   if (atrPct == null) return null;
 
   const cfg = ASSET_RISK_DEFAULTS[asset.symbol] || ASSET_RISK_DEFAULTS.BTC;
-  const stopPct = Math.max(cfg.minStopPct, Number((atrPct * 2.0).toFixed(2)));
+  let stopPct = Math.max(cfg.minStopPct, Number((atrPct * 2.0).toFixed(2)));
   if (!Number.isFinite(stopPct) || stopPct < 0.3 || stopPct > 8.0) return null;
 
-  const targetPct = Math.max(cfg.minTargetPct, Number((stopPct * cfg.rr).toFixed(2)));
   const entry = roundPrice(asset.price);
-  const stop = roundPrice(
+  let stop = roundPrice(
     chosenDir === 'long' ? entry * (1 - stopPct / 100) : entry * (1 + stopPct / 100)
   );
+
+  // Stop-hunt & liquidation cluster guard: nudge stop slightly past nearby sweep clusters
+  const recentSlice = (asset.candles || []).slice(-24);
+  const swingLow = recentSlice.length ? Math.min(...recentSlice.map((c) => c.low)) : null;
+  const swingHigh = recentSlice.length ? Math.max(...recentSlice.map((c) => c.high)) : null;
+  const hlLiq = asset.hyperliquid?.liquidationZones || null;
+  let stopAdjustedReason = null;
+
+  if (chosenDir === 'long') {
+    const candidates = [swingLow, hlLiq?.nearestLongLiq].filter(
+      (lvl) => lvl && lvl < entry && Math.abs(stop - lvl) / entry <= 0.0025
+    );
+    if (candidates.length > 0) {
+      const lowestTrap = Math.min(...candidates);
+      const nudgedStop = roundPrice(lowestTrap * 0.998);
+      const nudgedPct = Number((((entry - nudgedStop) / entry) * 100).toFixed(2));
+      if (nudgedPct > stopPct && nudgedPct <= Math.min(5.0, stopPct * 1.45)) {
+        stop = nudgedStop;
+        stopPct = nudgedPct;
+        stopAdjustedReason = 'Stop placed just below nearby liquidation/swing sweep zone';
+      }
+    }
+  } else {
+    const candidates = [swingHigh, hlLiq?.nearestShortLiq].filter(
+      (lvl) => lvl && lvl > entry && Math.abs(stop - lvl) / entry <= 0.0025
+    );
+    if (candidates.length > 0) {
+      const highestTrap = Math.max(...candidates);
+      const nudgedStop = roundPrice(highestTrap * 1.002);
+      const nudgedPct = Number((((nudgedStop - entry) / entry) * 100).toFixed(2));
+      if (nudgedPct > stopPct && nudgedPct <= Math.min(5.0, stopPct * 1.45)) {
+        stop = nudgedStop;
+        stopPct = nudgedPct;
+        stopAdjustedReason = 'Stop placed just above nearby liquidation/swing sweep zone';
+      }
+    }
+  }
+
+  const targetPct = Math.max(cfg.minTargetPct, Number((stopPct * cfg.rr).toFixed(2)));
   const target = roundPrice(
     chosenDir === 'long' ? entry * (1 + targetPct / 100) : entry * (1 - targetPct / 100)
   );
@@ -125,6 +164,21 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
       ? stop > 0 && stop < entry && entry < target
       : target > 0 && target < entry && entry < stop;
   if (!validLevels) return null;
+
+  // Automatic Moon.com fee & bust-price filter:
+  // Safe leverage ensures stop triggers well before the 100%/leverage bust line.
+  const safeMaxLeverage = Math.max(2, Math.min(50, Math.floor(100 / (stopPct * 1.35))));
+  const feeSim = calculatePosition({
+    entryPrice: entry,
+    direction: chosenDir === 'long' ? 'UP' : 'DOWN',
+    wagerUsd: 100,
+    leverage: safeMaxLeverage,
+    stopMovePct: stopPct,
+    targetMovePct: targetPct,
+  });
+  if (!feeSim || feeSim.netWinUsd <= 0 || feeSim.netRR < 1.8) {
+    return null;
+  }
 
   // Pick the highest-scoring aligned signal's plain-English reason
   const primarySignal = [...aligned].sort((a, b) => b.score - a.score)[0];
@@ -158,15 +212,35 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
     stop,
     target,
     expiresAt,
+    feeCheck: {
+      safeMaxLeverage,
+      bustPrice: roundPrice(feeSim.bustPrice),
+      netRR: feeSim.netRR,
+      roiFeePct: feeSim.roiFeePct,
+      openFeePct: 1,
+    },
+    liquidationZones: {
+      nearestLongLiq: hlLiq?.nearestLongLiq || null,
+      nearestShortLiq: hlLiq?.nearestShortLiq || null,
+      swingLow: swingLow ? roundPrice(swingLow) : null,
+      swingHigh: swingHigh ? roundPrice(swingHigh) : null,
+      stopAdjustedReason,
+    },
     signalsUsed: signals,
     createdAt,
   };
 }
 
-export function buildAllSetups(assets, benchmarks, dailyBenchmarks) {
+export function buildAllSetups(assets, benchmarks, dailyBenchmarks, eventGuard) {
   const list = [];
   for (const asset of Object.values(assets || {})) {
-    const setup = buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets: assets });
+    const setup = buildSetupFromSignals({
+      asset,
+      benchmarks,
+      dailyBenchmarks,
+      allAssets: assets,
+      eventGuard,
+    });
     if (setup) list.push(setup);
   }
   // Sort: highest confidence first, directional opportunities before avoid warnings, newest first

@@ -506,11 +506,57 @@ export default function App() {
             setups={snapshot?.setups || []}
             assets={snapshot?.assets}
             opportunities={snapshot?.opportunities}
+            upcomingEvents={snapshot?.upcomingEvents || []}
+            preMarketBrief={snapshot?.preMarketBrief || null}
+            myTrades={snapshot?.myTrades || null}
             prefs={prefs}
             nowMs={nowMs}
             loading={!snapshot}
             stale={Boolean(snapshot?.stale)}
             onEditPrefs={() => setShowPrefsModal(true)}
+            onTrackTrade={async (setup, sizing) => {
+              try {
+                const res = await fetch('/api/my-trades', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    setupId: setup.id,
+                    asset: setup.asset,
+                    direction: setup.direction,
+                    entry: setup.entry,
+                    stop: setup.stop,
+                    target: setup.target,
+                    leverage: setup.feeCheck?.safeMaxLeverage || null,
+                    wagerUsd: sizing?.positionUsd || null,
+                  }),
+                });
+                const json = await res.json();
+                if (json?.ok && json.summary) {
+                  setSnapshot((prev) => (prev ? { ...prev, myTrades: json.summary } : prev));
+                  setReceipt({
+                    title: 'Trade Tracked',
+                    summary: `${setup.asset} ${setup.direction.toUpperCase()} @ ${fmtPrice(setup.entry)}`,
+                    detail: `Watching Target ${fmtPrice(setup.target)}, Stop ${fmtPrice(setup.stop)}, and flow flips`,
+                  });
+                }
+              } catch {
+                // ignore
+              }
+            }}
+            onCloseMyTrade={async (id) => {
+              try {
+                const res = await fetch(`/api/my-trades/${encodeURIComponent(id)}/close`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                });
+                const json = await res.json();
+                if (json?.ok && json.summary) {
+                  setSnapshot((prev) => (prev ? { ...prev, myTrades: json.summary } : prev));
+                }
+              } catch {
+                // ignore
+              }
+            }}
             onOpenPro={(sym) => {
               handleSelectSymbol(sym);
               setPrefs((p) => ({ ...p, proMode: true }));

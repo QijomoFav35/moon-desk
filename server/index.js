@@ -12,6 +12,9 @@ import { buildAllSetups } from './setupEngine.js';
 import { getSignalCatalog } from './signals/index.js';
 import { TrackRecordService } from './trackRecord.js';
 import { TrendsEngine } from './trendsEngine.js';
+import { EventGuardService } from './eventGuard.js';
+import { PreMarketBriefService } from './preMarketBrief.js';
+import { PersonalTradeTracker } from './myTrades.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
@@ -34,6 +37,9 @@ const telegram = new TelegramWatcher();
 const radar = new MarketRadar(store);
 const trackRecord = new TrackRecordService(store);
 const trendsEngine = new TrendsEngine();
+const eventGuard = new EventGuardService();
+const preMarketBrief = new PreMarketBriefService(store);
+const myTrades = new PersonalTradeTracker(store);
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -47,7 +53,12 @@ function buildFullPayload(wagerUsd = 100) {
       snap.assets
     );
   }
-  const setups = buildAllSetups(snap.assets, snap.benchmarks, snap.dailyBenchmarks);
+  const setups = buildAllSetups(
+    snap.assets,
+    snap.benchmarks,
+    snap.dailyBenchmarks,
+    eventGuard
+  );
   return {
     ts: snap.ts,
     stale: snap.stale,
@@ -56,6 +67,9 @@ function buildFullPayload(wagerUsd = 100) {
     briefEngines: getBriefEngineStatus(),
     telegram: telegram.getStatus(),
     marketRadar: radar.getLatest(),
+    upcomingEvents: eventGuard.getUpcomingEvents(),
+    preMarketBrief: preMarketBrief.getLatest(snap),
+    myTrades: myTrades.getSummary(snap.assets),
     globalSentiment: snap.globalSentiment,
     benchmarks: snap.benchmarks,
     assets: snap.assets,
@@ -80,6 +94,50 @@ app.get('/api/track-record', (_req, res) => {
 
 app.get('/api/trends', (_req, res) => {
   res.json(trendsEngine.getSummary());
+});
+
+app.get('/api/premarket-brief', (_req, res) => {
+  res.json(preMarketBrief.getLatest(hub.getSnapshot()) || { items: [] });
+});
+
+app.post('/api/premarket-brief/send', async (_req, res) => {
+  try {
+    const brief = preMarketBrief.getLatest(hub.getSnapshot());
+    if (!telegram.isConfigured()) {
+      return res.status(400).json({ ok: false, error: 'Telegram is not configured.' });
+    }
+    await telegram.sendPreMarketBrief(brief);
+    res.json({ ok: true, brief });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: sanitizeError(err) });
+  }
+});
+
+app.get('/api/my-trades', (_req, res) => {
+  res.json(myTrades.getSummary(hub.getSnapshot().assets));
+});
+
+app.post('/api/my-trades', async (req, res) => {
+  try {
+    const trade = await myTrades.addTrade(req.body || {});
+    res.status(201).json({ ok: true, trade, summary: myTrades.getSummary(hub.getSnapshot().assets) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/my-trades/:id/close', async (req, res) => {
+  const snap = hub.getSnapshot();
+  const existing = myTrades.trades.find((t) => t.id === req.params.id);
+  const livePx = existing ? snap.assets?.[existing.asset]?.price : null;
+  const closed = await myTrades.closeTrade(req.params.id, req.body?.exitPrice ?? livePx);
+  if (!closed) return res.status(404).json({ ok: false, error: 'Trade not found' });
+  res.json({ ok: true, trade: closed, summary: myTrades.getSummary(snap.assets) });
+});
+
+app.delete('/api/my-trades/:id', async (req, res) => {
+  const ok = await myTrades.deleteTrade(req.params.id);
+  res.json({ ok, summary: myTrades.getSummary(hub.getSnapshot().assets) });
 });
 
 app.post('/api/market-radar', async (_req, res) => {
@@ -225,7 +283,7 @@ setInterval(() => {
   }
 }, 1500);
 
-// 24/7 server-side Telegram monitor & Track Record evaluator (reuses common Phase 1 setups)
+// 24/7 server-side Telegram monitor, Track Record & Personal Trade evaluator
 setInterval(() => {
   const payload = buildFullPayload(100);
   telegram.evaluateSetups(payload.setups, payload.assets);
@@ -233,6 +291,9 @@ setInterval(() => {
     .ingestSetups(payload.setups)
     .then(() => trackRecord.evaluateOpenSetups(payload.assets))
     .catch((err) => logStepFailure('TrackRecord', 'scheduled evaluation', err));
+  myTrades
+    .evaluate(payload.assets, payload.setups, (alert) => telegram.sendMyTradeAlert(alert))
+    .catch((err) => logStepFailure('PersonalTradeTracker', 'scheduled evaluation', err));
 }, 15000);
 
 server.listen(PORT, '0.0.0.0', () => {
@@ -243,6 +304,12 @@ trackRecord.init().catch((err) => {
   logStepFailure('TrackRecord', 'init', err);
 });
 
+myTrades.init().catch((err) => {
+  logStepFailure('PersonalTradeTracker', 'init', err);
+});
+
+eventGuard.start();
+
 hub.start().catch((err) => {
   console.error('[FeedHub] Startup error:', err.message);
 });
@@ -250,6 +317,11 @@ hub.start().catch((err) => {
 radar.start(
   () => buildFullPayload(100),
   (moves, regime) => telegram.sendRadarAlerts(moves, regime)
+);
+
+preMarketBrief.start(
+  () => hub.getSnapshot(),
+  (brief) => telegram.sendPreMarketBrief(brief)
 );
 
 trendsEngine.start(() => hub.getSnapshot());

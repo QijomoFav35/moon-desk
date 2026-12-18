@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
+import { ChevronDown, ChevronUp, ExternalLink, Check, ShieldAlert } from 'lucide-react';
 import { fmtPrice } from '../utils/format';
 import {
   calcPositionSizing,
@@ -23,19 +23,30 @@ export default function OpportunityFeed({
   setups,
   assets,
   opportunities,
+  upcomingEvents,
+  preMarketBrief,
+  myTrades,
   prefs,
   nowMs,
   loading,
   stale,
   onEditPrefs,
   onOpenPro,
+  onTrackTrade,
+  onCloseMyTrade,
 }) {
   const [expandedId, setExpandedId] = useState(null);
+  const [showBrief, setShowBrief] = useState(false);
 
   const followed = new Set(prefs.assets || ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD']);
   const visible = (setups || []).filter((s) => followed.has(s.asset));
   const actionable = visible.filter((s) => s.direction === 'long' || s.direction === 'short');
   const warnings = visible.filter((s) => s.direction === 'avoid');
+  const openMyTrades = (myTrades?.trades || []).filter((t) => t.status === 'open');
+  const trackedSetupIds = new Set(openMyTrades.map((t) => t.setupId).filter(Boolean));
+  const nearEvents = (upcomingEvents || []).filter(
+    (ev) => ev.minsAway <= 48 * 60 && (ev.scope === 'ALL' || followed.has(ev.scope))
+  );
 
   const exchangeLabel = getExchangeLabel(prefs.exchange);
 
@@ -60,6 +71,122 @@ export default function OpportunityFeed({
             Stale data — one or more upstream feeds are temporarily delayed or rate-limited.
             Showing last cached values while reconnecting.
           </span>
+        </div>
+      )}
+
+      {/* Upcoming Macro / Earnings Event Guard */}
+      {nearEvents.length > 0 && (
+        <div className="event-guard-strip mono">
+          <ShieldAlert size={14} />
+          <span>
+            <strong>Event Watch:</strong>{' '}
+            {nearEvents
+              .slice(0, 2)
+              .map((ev) => {
+                const when =
+                  ev.minsAway > 60
+                    ? `in ${Math.round(ev.minsAway / 60)}h`
+                    : ev.minsAway > 0
+                    ? `in ${ev.minsAway}m`
+                    : 'active now';
+                return `${ev.title} (${when})`;
+              })
+              .join(' · ')}
+          </span>
+        </div>
+      )}
+
+      {/* Personal Active Trades Strip ("I'm In") */}
+      {openMyTrades.length > 0 && (
+        <div className="my-trades-box">
+          <div className="my-trades-head">
+            <span className="my-trades-title">My Active Trades ({openMyTrades.length})</span>
+            <span className="mono text-muted" style={{ fontSize: 11 }}>
+              Telegram alerts active for target, stop &amp; thesis flips
+            </span>
+          </div>
+          <div className="my-trades-list">
+            {openMyTrades.map((t) => {
+              const isPos = (t.pnlPct || 0) >= 0;
+              return (
+                <div key={t.id} className="my-trade-row mono">
+                  <div className="my-trade-left">
+                    <strong>{t.asset}</strong>
+                    <span className={`opp-dir-pill small ${t.direction === 'long' ? 'long' : 'short'}`}>
+                      {t.direction}
+                    </span>
+                    <span className={isPos ? 'text-bull' : 'text-bear'}>
+                      {isPos ? '+' : ''}
+                      {(t.pnlPct || 0).toFixed(2)}%
+                    </span>
+                    <span className="text-muted">
+                      Entry {fmtPrice(t.entry)} · Now {fmtPrice(t.livePrice || t.entry)}
+                    </span>
+                    {t.thesisFlipWarned && (
+                      <span className="opp-dir-pill small short">Flow Flipped</span>
+                    )}
+                  </div>
+                  {onCloseMyTrade && (
+                    <button
+                      type="button"
+                      className="btn-sm"
+                      onClick={() => onCloseMyTrade(t.id)}
+                    >
+                      Close
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Overnight Sharp-Money & Pre-Market Brief (Collapsible) */}
+      {preMarketBrief?.topMover && (
+        <div className="premarket-strip">
+          <button
+            type="button"
+            className="premarket-toggle"
+            onClick={() => setShowBrief((v) => !v)}
+          >
+            <span className="premarket-summary">
+              <strong>Overnight Sharp Brief</strong> ({preMarketBrief.nyTime}): Top lean{' '}
+              <span className="mono">
+                <strong>{preMarketBrief.topMover.symbol}</strong> {preMarketBrief.topMover.sharpSide}{' '}
+                ({preMarketBrief.topMover.sharpLeanPct}%)
+              </span>
+            </span>
+            {showBrief ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+          {showBrief && (
+            <div className="premarket-body mono">
+              {(preMarketBrief.items || []).map((item) => (
+                <div key={item.symbol} className="premarket-row">
+                  <span>
+                    <strong>{item.symbol}</strong> {fmtPrice(item.price)} (
+                    {item.gapPct >= 0 ? '+' : ''}
+                    {item.gapPct}%)
+                  </span>
+                  <span>
+                    Sharps:{' '}
+                    <strong
+                      className={
+                        item.sharpSide === 'LONG'
+                          ? 'text-bull'
+                          : item.sharpSide === 'SHORT'
+                          ? 'text-bear'
+                          : ''
+                      }
+                    >
+                      {item.sharpSide} {item.sharpLeanPct}%
+                    </strong>
+                    {item.modelVote ? ` · Model: ${item.modelVote.direction.toUpperCase()}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -140,6 +267,14 @@ export default function OpportunityFeed({
                   </div>
                 )}
 
+                {s.feeCheck && (
+                  <div className="opp-fee-strip mono">
+                    Safe leverage: up to <strong>{s.feeCheck.safeMaxLeverage}x</strong> · Bust{' '}
+                    <strong>{fmtPrice(s.feeCheck.bustPrice)}</strong> · Net R:R{' '}
+                    <strong>1:{s.feeCheck.netRR}</strong> after fees
+                  </div>
+                )}
+
                 {(s.buyPlan || s.exitPlan) && (
                   <div className="opp-plan-box">
                     {s.buyPlan && (
@@ -165,6 +300,22 @@ export default function OpportunityFeed({
                     Open on {exchangeLabel}
                     <ExternalLink size={14} />
                   </a>
+                  {onTrackTrade && (
+                    <button
+                      type="button"
+                      className="opp-btn-secondary"
+                      disabled={trackedSetupIds.has(s.id)}
+                      onClick={() => onTrackTrade(s, sizing)}
+                    >
+                      {trackedSetupIds.has(s.id) ? (
+                        <>
+                          <Check size={14} /> Tracking
+                        </>
+                      ) : (
+                        "I'm in"
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="opp-btn-secondary"
@@ -177,6 +328,26 @@ export default function OpportunityFeed({
 
                 {isExpanded && (
                   <div className="opp-why-drawer">
+                    {s.liquidationZones &&
+                      (s.liquidationZones.nearestLongLiq ||
+                        s.liquidationZones.nearestShortLiq ||
+                        s.liquidationZones.stopAdjustedReason) && (
+                        <div className="opp-liq-note mono">
+                          {s.liquidationZones.stopAdjustedReason && (
+                            <div>{s.liquidationZones.stopAdjustedReason}</div>
+                          )}
+                          <div>
+                            Liq clusters:{' '}
+                            {s.liquidationZones.nearestLongLiq
+                              ? `Longs ${fmtPrice(s.liquidationZones.nearestLongLiq)}`
+                              : 'Longs —'}{' '}
+                            ·{' '}
+                            {s.liquidationZones.nearestShortLiq
+                              ? `Shorts ${fmtPrice(s.liquidationZones.nearestShortLiq)}`
+                              : 'Shorts —'}
+                          </div>
+                        </div>
+                      )}
                     <div className="opp-why-title">Signals behind this setup</div>
                     <div className="opp-signals-list">
                       {(s.signalsUsed || []).map((sig, i) => (
