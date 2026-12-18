@@ -139,6 +139,7 @@ import {
 } from '../shared/analytics.js';
 import { SignalStabilityTracker } from '../server/signalTracker.js';
 import { detectPreMoveSetup } from '../server/modules/preMoveModule.js';
+import { detectScalpSetup } from '../server/modules/scalpModule.js';
 
 // P0 Aggregate portfolio risk limits & emergency suspension
 const okPort = evaluatePortfolioRisk({ netLossUsd: 10, wagerUsd: 34.48 }, { accountSize: 1000, riskPct: 1, maxPortfolioRiskPct: 3 }, { risk: 15, available: 900, realized: 0, drawdown: 0 });
@@ -276,3 +277,71 @@ const extendedRejected = detectPreMoveSetup({
 assert.equal(extendedRejected.qualified, false);
 assert.equal(extendedRejected.statusLabel, 'EXTENDED');
 console.log('Pre-Move & Overnight Perp stealth accumulation, wash-guard, and anti-chase checks passed');
+
+// Moon-Fee-Aware Scalp Engine tests
+const scalpBars = Array.from({ length: 24 }, (_, i) => ({
+  ts: Date.now() - (24 - i) * 300000,
+  open: 100.3,
+  high: 101.6,
+  low: 100.0,
+  close: 100.4,
+  volume: 1000,
+}));
+// Last closed bar (index 22): sweeps below 100.00 to 99.65, reclaims and closes bullish at 100.12
+scalpBars[22] = {
+  ts: Date.now() - 600000,
+  open: 100.02,
+  high: 100.2,
+  low: 99.65,
+  close: 100.12,
+  volume: 2400,
+};
+scalpBars[23] = { ts: Date.now() - 300000, open: 100.12, high: 100.2, low: 100.05, close: 100.15, volume: 800 };
+
+const scalpOk = detectScalpSetup({
+  asset: {
+    symbol: 'SOL',
+    assetClass: 'Crypto',
+    price: 100.12,
+    stale: false,
+    venueDivergencePct: 0.02,
+    candles: scalpBars,
+    orderbook: { bidTotalUsd: 650000, askTotalUsd: 400000 },
+  },
+  eventRisk: false,
+});
+assert.equal(scalpOk.qualified, true);
+assert.equal(scalpOk.setup.direction, 'long');
+assert.equal(scalpOk.setup.patternKey, 'liq_sweep_5m');
+assert.ok(scalpOk.setup.targetPct >= 1.0 && scalpOk.setup.netRR >= 1.6);
+
+// Event risk mutes scalps immediately
+const scalpMuted = detectScalpSetup({
+  asset: {
+    symbol: 'SOL',
+    assetClass: 'Crypto',
+    price: 100.12,
+    stale: false,
+    candles: scalpBars,
+    orderbook: { bidTotalUsd: 650000, askTotalUsd: 400000 },
+  },
+  eventRisk: true,
+});
+assert.equal(scalpMuted.qualified, false);
+assert.equal(scalpMuted.statusLabel, 'EVENT MUTE');
+
+// Cross-venue divergence (>0.15%) mutes scalps immediately
+const scalpDiv = detectScalpSetup({
+  asset: {
+    symbol: 'SOL',
+    assetClass: 'Crypto',
+    price: 100.12,
+    stale: false,
+    venueDivergencePct: 0.28,
+    candles: scalpBars,
+    orderbook: { bidTotalUsd: 650000, askTotalUsd: 400000 },
+  },
+});
+assert.equal(scalpDiv.qualified, false);
+assert.equal(scalpDiv.statusLabel, 'DIVERGENCE');
+console.log('Moon-fee-aware Scalp Engine pattern, fee-floor, event-mute, and divergence checks passed');

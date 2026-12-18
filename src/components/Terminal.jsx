@@ -509,8 +509,61 @@ export default function Terminal({
   const cleanQuery = query.replace(/^\/+/, '').trim().toUpperCase();
   const match = rows.filter((r) => r.symbol.includes(cleanQuery));
   const preMoveRows = snapshot.preMove?.rows || [];
+  const scalpRows = snapshot.scalps?.rows || [];
   const panes = {
     Scanner: <Scanner rows={rows} select={choose} selected={symbol} />,
+    Scalps: (
+      <div className="pane">
+        <div className="tools" style={{ justifyContent: 'space-between' }}>
+          <h3>Moon-Fee-Aware 5m Scalp Scanner</h3>
+          <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            Hard floor: ≥1.0% target · 0.35%–0.70% stop · ≥1.6 Net R:R after Moon open &amp; gain fees
+          </span>
+        </div>
+        <div className="scanner">
+          <table>
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>State</th>
+                <th>Pattern</th>
+                <th>Entry</th>
+                <th>Stop</th>
+                <th>Target</th>
+                <th>Net R:R</th>
+                <th>RSI (14)</th>
+                <th>Book</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scalpRows.map((sc) => (
+                <tr
+                  key={sc.symbol}
+                  className={symbol === sc.symbol ? 'selected-row' : ''}
+                  onClick={() => choose(sc.symbol)}
+                >
+                  <td>
+                    <button type="button">{sc.symbol}</button>
+                  </td>
+                  <td className={sc.qualified ? 'state Confirmed' : ''}>{sc.statusLabel}</td>
+                  <td>{sc.setup?.pattern || '—'}</td>
+                  <td>{sc.setup ? px(sc.setup.entry) : px(sc.price)}</td>
+                  <td className="text-bear">{sc.setup ? px(sc.setup.stop) : '—'}</td>
+                  <td className="text-bull">{sc.setup ? px(sc.setup.target) : '—'}</td>
+                  <td>{sc.setup ? `${sc.setup.netRR}R` : '—'}</td>
+                  <td>{sc.rsi ?? '—'}</td>
+                  <td>{sc.bookRatio != null ? `${sc.bookRatio}x` : '—'}</td>
+                  <td className="blocker-cell" title={sc.detail}>
+                    {sc.detail?.length > 42 ? sc.detail.slice(0, 42) + '…' : sc.detail}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ),
     'Pre-Move': (
       <div className="pane">
         <div className="tools" style={{ justifyContent: 'space-between' }}>

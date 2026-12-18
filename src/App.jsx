@@ -571,6 +571,7 @@ export default function App() {
             optionsFlow={snapshot?.optionsFlow || null}
             preMarketBrief={snapshot?.preMarketBrief || null}
             preMove={snapshot?.preMove || null}
+            scalps={snapshot?.scalps || null}
             myTrades={snapshot?.myTrades || null}
             prefs={prefs}
             nowMs={nowMs}

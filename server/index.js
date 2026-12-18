@@ -20,6 +20,7 @@ import { OptionsFlowService } from './optionsFlow.js';
 import { CatalystPulseService } from './catalystPulse.js';
 import { FourModuleOrchestrator } from './modules/fourModuleOrchestrator.js';
 import { evaluatePreMoveUniverse } from './modules/preMoveModule.js';
+import { evaluateScalpUniverse } from './modules/scalpModule.js';
 import { SignalStabilityTracker } from './signalTracker.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
@@ -174,12 +175,20 @@ function buildFullPayload(wagerUsd = 100) {
     newsItems: liveCatalystPulse?.catalysts || [],
     nowTs: snap.ts,
   });
+  const scalps = evaluateScalpUniverse({
+    assets: assetsWithStructure,
+    benchmarks: snap.benchmarks,
+    eventGuard,
+    newsItems: liveCatalystPulse?.catalysts || [],
+    nowTs: snap.ts,
+  });
 
   return {
     ts: snap.ts,
     conflicts,
     funnel: v2Engine.getFunnel(),
     preMove,
+    scalps,
     stale: snap.stale,
     rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
@@ -255,6 +264,11 @@ app.get('/api/catalyst-pulse', (_req, res) => {
 app.get('/api/pre-move', (_req, res) => {
   const payload = buildFullPayload(100);
   res.json(payload.preMove || { setups: [], overnightEquities: [], rows: [] });
+});
+
+app.get('/api/scalps', (_req, res) => {
+  const payload = buildFullPayload(100);
+  res.json(payload.scalps || { setups: [], rows: [] });
 });
 
 app.get('/api/v2/status', (_req, res) => {
@@ -502,8 +516,13 @@ setInterval(() => {
     strategyVersion: 'pre-move-v1',
     pattern: pm.stealthPreNews ? 'Stealth Pre-Move' : pm.mode === 'OVERNIGHT_PERP' ? 'Overnight Perp Lean' : 'Pre-Move Coil',
   }));
+  const scalpTracked = (payload.scalps?.setups || []).map((sc) => ({
+    ...sc,
+    strategyVersion: 'scalp-v1',
+    confidence: sc.netRR >= 2.2 ? 'high' : 'medium',
+  }));
   trackRecord
-    .ingestSetups([...payload.setups, ...preMoveTracked], payload.assets, payload.opportunities)
+    .ingestSetups([...payload.setups, ...preMoveTracked, ...scalpTracked], payload.assets, payload.opportunities)
     .then(() => trackRecord.evaluateOpenSetups(payload.assets))
     .catch((err) => logStepFailure('TrackRecord', 'scheduled evaluation', err));
   myTrades

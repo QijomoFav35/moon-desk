@@ -58,6 +58,7 @@ export default function OpportunityFeed({
   optionsFlow,
   preMarketBrief,
   preMove,
+  scalps,
   myTrades,
   prefs,
   nowMs,
@@ -539,6 +540,84 @@ export default function OpportunityFeed({
                 </div>
               </div>
             )}
+          </section>
+        );
+      })()}
+
+      {/* ZONE 1C: MOON-FEE-AWARE INTRADAY SCALPS (5m Trigger, >=1.0% Target, Net R:R >= 1.6) */}
+      {(() => {
+        const activeScalps = (scalps?.setups || []).filter((sc) => followed.has(sc.asset));
+        if (!activeScalps.length) return null;
+        return (
+          <section className="play-section">
+            <div className="play-section-head">
+              <h2>Intraday scalps (Moon fee-cleared)</h2>
+              <span className="play-section-sub">
+                5m setups requiring ≥1.0% target &amp; ≥1.6 Net R:R after Moon open + gain fees · 75m expiry.
+              </span>
+            </div>
+            <div className="feed-list">
+              {activeScalps.map((sc) => {
+                const isLong = sc.direction === 'long';
+                return (
+                  <article key={sc.id} className={`play-card ${isLong ? 'play-long' : 'play-short'}`}>
+                    <div className="play-card-top">
+                      <div className="play-title-group">
+                        <span className={`play-action-tag ${isLong ? 'long' : 'short'}`}>
+                          {isLong ? 'SCALP LONG' : 'SCALP SHORT'}
+                        </span>
+                        <span className="play-asset">{sc.asset}</span>
+                        <span className="play-htf mono">
+                          Net {sc.netRR}R · Max {sc.suggestedMaxLeverage}×
+                        </span>
+                      </div>
+                      <span className="play-driver-badge">{sc.pattern}</span>
+                    </div>
+                    <p className="play-reason" style={{ margin: '6px 0 8px' }}>
+                      {sc.reason}
+                    </p>
+                    <div className="play-levels mono">
+                      <div className="play-level-box">
+                        <span className="play-level-lbl">Entry</span>
+                        <span className="play-level-val">{fmtPrice(sc.entry)}</span>
+                      </div>
+                      <div className="play-level-box">
+                        <span className="play-level-lbl">Tight Stop ({sc.stopPct}%)</span>
+                        <span className="play-level-val text-bear">{fmtPrice(sc.stop)}</span>
+                      </div>
+                      <div className="play-level-box">
+                        <span className="play-level-lbl">Target (+{sc.targetPct}%)</span>
+                        <span className="play-level-val text-bull">{fmtPrice(sc.target)}</span>
+                      </div>
+                      <div className="play-level-box">
+                        <span className="play-level-lbl">Expiry</span>
+                        <span className="play-level-val">
+                          {formatTimeRemaining(sc.expiresAt, nowMs)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="opp-actions" style={{ marginTop: 8 }}>
+                      <a
+                        href={getExchangeUrl(prefs.exchange, sc.asset)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={`opp-btn-primary ${isLong ? 'long' : 'short'}`}
+                      >
+                        Scalp on {exchangeLabel}
+                        <ExternalLink size={14} />
+                      </a>
+                      <button
+                        type="button"
+                        className="opp-btn-secondary"
+                        onClick={() => onOpenPro(sc.asset)}
+                      >
+                        Inspect 5m Chart
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           </section>
         );
       })()}
