@@ -264,6 +264,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
     const struct = asset.structure;
     if (struct) {
       // 1. Fair Value Gap (FVG) shaded bands
+      const plotW = w - pad.left - pad.right;
       for (const fvg of struct.zones?.fvgs || []) {
         if (fvg.top < minP || fvg.bottom > maxP) continue;
         const yTop = yFor(Math.min(maxP, fvg.top));
@@ -271,7 +272,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         const isBull = fvg.type === 'BULL_FVG';
         ctx.save();
         ctx.fillStyle = isBull ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)';
-        ctx.fillRect(pad.left, yTop, chartW, Math.max(3, yBot - yTop));
+        ctx.fillRect(pad.left, yTop, plotW, Math.max(3, yBot - yTop));
         ctx.fillStyle = isBull ? '#089981' : '#f23645';
         ctx.font = '9px "IBM Plex Mono", monospace';
         ctx.fillText(isBull ? 'Bull FVG' : 'Bear FVG', pad.left + 4, yTop + 10);

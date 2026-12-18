@@ -34,7 +34,9 @@ function calcAtrPct(candles, price, period = 14) {
 }
 
 function roundPrice(val) {
-  return Number(val.toFixed(2));
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.abs(n) < 5 ? Number(n.toFixed(4)) : Number(n.toFixed(2));
 }
 
 function scoreToConfidence(score) {

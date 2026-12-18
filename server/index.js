@@ -82,7 +82,7 @@ function buildFullPayload(wagerUsd = 100) {
     snap.globalSentiment,
     liveOptions
   ).map((s) => {
-    const driver = catalystPulse.getCatalystForAsset(s.asset);
+    const driver = catalystPulse.getCatalystForAsset(s.asset, s.direction);
     return driver ? { ...s, catalystHeadline: driver } : s;
   });
   const upcomingCatalysts = collectAllCatalysts({

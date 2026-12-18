@@ -27,6 +27,26 @@ function timeAgo(ts) {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
+class ChartErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="empty-state mono" style={{ padding: 14, fontSize: 12 }}>
+          Chart temporarily unavailable — signals and levels remain active below.
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function OpportunityFeed({
   setups,
   assets,
@@ -62,7 +82,10 @@ export default function OpportunityFeed({
     (s) => !(s.reason || '').startsWith('US stock markets are ')
   );
 
-  const visibleStalking = (stalkingSetups || []).filter((st) => followed.has(st.asset));
+  const actionableAssets = new Set(actionable.map((a) => a.asset));
+  const visibleStalking = (stalkingSetups || []).filter(
+    (st) => followed.has(st.asset) && !actionableAssets.has(st.asset)
+  );
   const visibleCatalysts = (upcomingCatalysts || []).filter((c) => followed.has(c.asset));
   const openMyTrades = (myTrades?.trades || []).filter((t) => t.status === 'open');
   const trackedSetupIds = new Set(openMyTrades.map((t) => t.setupId).filter(Boolean));
@@ -341,14 +364,16 @@ export default function OpportunityFeed({
                       )}
                       {assetObj && (
                         <div className="opp-mini-chart">
-                          <PriceChart
-                            asset={assetObj}
-                            opportunity={oppObj}
-                            customSetup={{
-                              autoProfitPrice: s.target,
-                              autoLossPrice: s.stop,
-                            }}
-                          />
+                          <ChartErrorBoundary>
+                            <PriceChart
+                              asset={assetObj}
+                              opportunity={oppObj}
+                              customSetup={{
+                                autoProfitPrice: s.target,
+                                autoLossPrice: s.stop,
+                              }}
+                            />
+                          </ChartErrorBoundary>
                         </div>
                       )}
                       <div className="opp-why-title" style={{ marginTop: 10 }}>
@@ -442,7 +467,7 @@ export default function OpportunityFeed({
               className={`intel-tab ${intelTab === 'catalysts' ? 'active' : ''}`}
               onClick={() => setIntelTab('catalysts')}
             >
-              <Flame size={13} /> Catalysts &amp; Deals ({pulseItems.length})
+              <Flame size={13} /> Catalysts &amp; Deals ({Math.min(10, pulseItems.length)})
             </button>
             <button
               type="button"
@@ -500,7 +525,7 @@ export default function OpportunityFeed({
                     Loading live deal flow, macro announcements, and forum chatter...
                   </p>
                 ) : (
-                  pulseItems.slice(0, 8).map((item) => (
+                  pulseItems.slice(0, 10).map((item) => (
                     <a
                       key={item.id}
                       href={item.link}
@@ -615,7 +640,9 @@ export default function OpportunityFeed({
                                   : 'text-muted'
                               }
                             >
-                              {item.sharpSide} {item.sharpLeanPct}%
+                              {item.sharpSide === 'NEUTRAL'
+                                ? 'NEUTRAL (thin sample)'
+                                : `${item.sharpSide} ${item.sharpLeanPct}%`}
                             </span>
                           </div>
                         ))}
@@ -640,7 +667,11 @@ export default function OpportunityFeed({
                             {closedMarketWarnings.map((w) => w.asset).join(' · ')}
                           </strong>
                           <span className="mono text-muted" style={{ fontSize: 11 }}>
-                            Opens in {formatTimeRemaining(closedMarketWarnings[0].expiresAt, nowMs)}
+                            Opens in{' '}
+                            {formatTimeRemaining(closedMarketWarnings[0].expiresAt, nowMs).replace(
+                              /\s+left$/,
+                              ''
+                            )}
                           </span>
                         </div>
                         <p className="text-muted" style={{ fontSize: 13, margin: 0 }}>

@@ -205,7 +205,9 @@ function findOrderBlock(candles, direction) {
 }
 
 function roundPx(v) {
-  return Number(Number(v).toFixed(2));
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.abs(n) < 5 ? Number(n.toFixed(4)) : Number(n.toFixed(2));
 }
 
 /**

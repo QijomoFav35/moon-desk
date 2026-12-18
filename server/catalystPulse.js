@@ -143,7 +143,7 @@ export class CatalystPulseService {
   async refresh() {
     const [deals, cryptoDeals, macro, hnNvda, hnBtc] = await Promise.all([
       this._fetchGoogleRss(
-        '(NVDA OR Nvidia OR PLTR OR AMD OR META OR TSLA) (partnership OR deal OR contract OR agreement OR chips OR guidance)',
+        '(NVDA OR Nvidia OR PLTR OR Palantir OR AMD OR META OR TSLA OR Tesla) (partnership OR deal OR contract OR agreement OR chips OR guidance)',
         'Deal Wire'
       ),
       this._fetchGoogleRss(
@@ -151,7 +151,7 @@ export class CatalystPulseService {
         'Crypto & Metals Wire'
       ),
       this._fetchGoogleRss(
-        '(Fed OR FOMC OR CPI OR tariff OR Treasury OR trade deal) (stocks OR market OR bitcoin OR gold)',
+        '("Federal Reserve" OR FOMC OR "US CPI" OR "Treasury yields" OR "US tariffs") (stocks OR S&P OR bitcoin OR gold)',
         'Macro Wire'
       ),
       this._fetchHnTopic('Nvidia'),
@@ -161,6 +161,12 @@ export class CatalystPulseService {
     const seen = new Set();
     const combined = [...deals, ...cryptoDeals, ...macro, ...hnNvda, ...hnBtc]
       .filter((item) => {
+        // Drop off-topic items that don't mention any tracked ticker or US macro keyword
+        const isTracked = !item.assets.includes('MACRO');
+        const isRealMacro = /\b(fed|fomc|powell|cpi|inflation|treasury|yields|tariff|payroll|jobs report|s&p|nasdaq|wall street)\b/i.test(
+          item.title
+        );
+        if (!isTracked && !isRealMacro) return false;
         const key = item.title.toLowerCase().slice(0, 55);
         if (seen.has(key)) return false;
         seen.add(key);
@@ -215,11 +221,16 @@ export class CatalystPulseService {
     };
   }
 
-  getCatalystForAsset(symbol) {
-    return (
-      this.items.find((i) => i.assets.includes(symbol)) ||
-      this.items.find((i) => i.assets.includes('MACRO') && i.impact === 'high') ||
-      null
-    );
+  getCatalystForAsset(symbol, direction = null) {
+    // Only attach a headline that specifically mentions this asset AND does not contradict trade direction
+    const matches = this.items.filter((i) => i.assets.includes(symbol));
+    if (!matches.length) return null;
+    if (direction === 'long') {
+      return matches.find((i) => i.tone !== 'bearish') || null;
+    }
+    if (direction === 'short') {
+      return matches.find((i) => i.tone !== 'bullish') || null;
+    }
+    return matches[0];
   }
 }
