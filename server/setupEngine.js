@@ -123,6 +123,17 @@ export function buildSetupFromSignals({
     return null;
   }
 
+  // Hard anti-whale-trap rule: NEVER publish a setup on whale/sentiment positioning alone.
+  // At least one price/structure/model/catalyst signal must independently confirm the direction.
+  const PRICE_TRUTH_SIGNALS = new Set([
+    'trend',
+    'catalyst_context',
+    'stock_model',
+    'macro_guard',
+  ]);
+  const hasPriceConfirmation = aligned.some((s) => PRICE_TRUTH_SIGNALS.has(s.signalId));
+  if (!hasPriceConfirmation) return null;
+
   const avgAligned = aligned.reduce((s, x) => s + x.score, 0) / aligned.length;
   const oppPenalty = opposing.reduce((s, x) => s + x.score * 0.25, 0);
   const netScore = Math.max(0, Math.min(100, Math.round(avgAligned - oppPenalty)));
@@ -207,8 +218,11 @@ export function buildSetupFromSignals({
     return null;
   }
 
-  // Pick the highest-scoring aligned signal's plain-English reason
-  const primarySignal = [...aligned].sort((a, b) => b.score - a.score)[0];
+  // Prefer a price-truth/catalyst signal as the headline reason over raw wallet positioning
+  const priceAligned = aligned.filter((s) => PRICE_TRUTH_SIGNALS.has(s.signalId));
+  const primarySignal = [...(priceAligned.length ? priceAligned : aligned)].sort(
+    (a, b) => b.score - a.score
+  )[0];
   const expiresAt = new Date(now + cfg.ttlMs).toISOString();
   const shortHash = crypto
     .createHash('sha1')

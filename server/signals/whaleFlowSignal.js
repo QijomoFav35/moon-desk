@@ -62,29 +62,58 @@ export const whaleFlowSignal = {
     }
 
     // Primary read: Hyperliquid top sharp trader positioning
-    // Require meaningful breadth (>= 5 total sharps and >= 4 on winning side, OR >= $1.5M net lean)
+    // Anti-manipulation & anti-mistake filters:
+    // 1. Require independent breadth (>= 5 wallets & >= 4 on winning side)
+    // 2. Reject single-wallet dominance (>60% from one whale)
+    // 3. Reject underwater/losing whales (net PnL < 0 and <35% in profit)
+    // 4. Reject likely delta-neutral funding-farm shorts (shorts while funding >= +0.002% & price rising)
     const totalSharps = (hl.sharpLongCount || 0) + (hl.sharpShortCount || 0);
     const winningCount = sharpLean > 0 ? hl.sharpLongCount || 0 : hl.sharpShortCount || 0;
-    const netAbsUsd = Math.abs(sharpLong - sharpShort);
-    const hasBreadth = (totalSharps >= 5 && winningCount >= 4) || netAbsUsd >= 1500000;
+    const hasBreadth = totalSharps >= 5 && winningCount >= 4;
+    const singleDominated = Boolean(hl.singleWalletDominated);
+    const underwaterWhales =
+      hl.dominantSideNetPnl != null &&
+      hl.dominantSideNetPnl < 0 &&
+      (hl.dominantInProfitPct ?? 100) < 35;
 
-    if (sharpTotal >= 150000 && Math.abs(sharpLean) >= 18 && hasBreadth) {
+    const c1h =
+      asset.candles?.length >= 13 ? asset.candles[asset.candles.length - 13].close : null;
+    const ret1h = c1h > 0 ? ((price - c1h) / c1h) * 100 : 0;
+    const likelyFundingHedge =
+      sharpLean < 0 && (hl.funding1hPct ?? 0) >= 0.002 && ret1h >= 0.45;
+
+    if (
+      sharpTotal >= 150000 &&
+      Math.abs(sharpLean) >= 18 &&
+      hasBreadth &&
+      !singleDominated &&
+      !underwaterWhales &&
+      !likelyFundingHedge
+    ) {
       const isLong = sharpLean > 0;
-      const score = Math.min(95, Math.round(48 + Math.abs(sharpLean) * 0.45));
+      // Capped at 78 so whale positioning confirms price structure rather than overriding it
+      const score = Math.min(78, Math.round(48 + Math.abs(sharpLean) * 0.3));
       const countText = isLong
-        ? `${hl.sharpLongCount} top traders long vs ${hl.sharpShortCount} short`
-        : `${hl.sharpShortCount} top traders short vs ${hl.sharpLongCount} long`;
+        ? `${hl.sharpLongCount} profitable wallets long vs ${hl.sharpShortCount} short`
+        : `${hl.sharpShortCount} profitable wallets short vs ${hl.sharpLongCount} long`;
       return {
         asset: symbol,
         signalId: this.id,
         direction: isLong ? 'long' : 'short',
         score,
         reason: isLong
-          ? `Big wallets are leaning long on ${symbol} (${countText}).`
-          : `Big wallets are leaning short on ${symbol} (${countText}).`,
-        sources: ['Hyperliquid Top Trader Positions'],
+          ? `Broad sharp-wallet consensus is long ${symbol} (${countText}, majority in profit).`
+          : `Broad sharp-wallet consensus is short ${symbol} (${countText}, majority in profit).`,
+        sources: ['Hyperliquid Profitable Wallets (Capped)'],
         timestamp: now,
-        meta: { sharpLean, sharpLong, sharpShort, sharpDelta4h: hl.sharpNetDelta4hUsd || 0 },
+        meta: {
+          sharpLean,
+          sharpLong,
+          sharpShort,
+          maxWalletSharePct: hl.maxWalletSharePct ?? null,
+          dominantInProfitPct: hl.dominantInProfitPct ?? null,
+          sharpDelta4h: hl.sharpNetDelta4hUsd || 0,
+        },
       };
     }
 

@@ -327,12 +327,43 @@ export class HyperliquidTracker {
       const entry = this.data[sym];
       const total = bucket.longUsd + bucket.shortUsd;
       const net = Math.round(bucket.longUsd - bucket.shortUsd);
+
+      // Cap each wallet's contribution at $500k so one giant hedger/predator can't fake 95% consensus
+      const MAX_WALLET_VOTE_USD = 500000;
+      let cappedLong = 0;
+      let cappedShort = 0;
+      let largestWalletUsd = 0;
+      for (const pos of bucket.positions) {
+        if (pos.usdValue > largestWalletUsd) largestWalletUsd = pos.usdValue;
+        const vote = Math.min(pos.usdValue, MAX_WALLET_VOTE_USD);
+        if (pos.side === 'LONG') cappedLong += vote;
+        else cappedShort += vote;
+      }
+      const cappedTotal = cappedLong + cappedShort;
+      const cappedNet = cappedLong - cappedShort;
+      const maxWalletSharePct =
+        total > 0 ? Number(((largestWalletUsd / total) * 100).toFixed(1)) : 0;
+
+      const domSide = cappedNet >= 0 ? 'LONG' : 'SHORT';
+      const domPositions = bucket.positions.filter((p) => p.side === domSide);
+      const domNetPnl = domPositions.reduce((s, p) => s + (p.unrealizedPnl || 0), 0);
+      const domInProfitCount = domPositions.filter((p) => (p.unrealizedPnl || 0) > 0).length;
+      const domInProfitPct =
+        domPositions.length > 0
+          ? Math.round((domInProfitCount / domPositions.length) * 100)
+          : 0;
+
       entry.sharpLongUsd = Math.round(bucket.longUsd);
       entry.sharpShortUsd = Math.round(bucket.shortUsd);
       entry.sharpNetUsd = net;
       entry.sharpLongCount = bucket.longCount;
       entry.sharpShortCount = bucket.shortCount;
-      entry.sharpLeanPct = total > 0 ? Number(((net / total) * 100).toFixed(1)) : 0;
+      entry.sharpLeanPct =
+        cappedTotal > 0 ? Number(((cappedNet / cappedTotal) * 100).toFixed(1)) : 0;
+      entry.maxWalletSharePct = maxWalletSharePct;
+      entry.singleWalletDominated = maxWalletSharePct > 60 && domPositions.length < 4;
+      entry.dominantSideNetPnl = Math.round(domNetPnl);
+      entry.dominantInProfitPct = domInProfitPct;
       entry.sharpsScanned = this.sharpWallets.length;
       entry.topPositions = bucket.positions
         .sort((a, b) => b.usdValue - a.usdValue)
