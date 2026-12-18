@@ -126,6 +126,7 @@ export function buildSetupFromSignals({
   // Hard anti-whale-trap rule: NEVER publish a setup on whale/sentiment positioning alone.
   // At least one price/structure/model/catalyst signal must independently confirm the direction.
   const PRICE_TRUTH_SIGNALS = new Set([
+    'chart_structure',
     'trend',
     'catalyst_context',
     'stock_model',
@@ -138,7 +139,10 @@ export function buildSetupFromSignals({
   const oppPenalty = opposing.reduce((s, x) => s + x.score * 0.25, 0);
   const netScore = Math.max(0, Math.min(100, Math.round(avgAligned - oppPenalty)));
 
-  if (netScore < 52) return null;
+  // Reject low-confidence guesswork: require at least medium conviction (>= 63) or a confirmed chart structure pattern
+  const confirmedStructure = aligned.find((s) => s.signalId === 'chart_structure');
+  if (!confirmedStructure && netScore < 63) return null;
+  if (netScore < 56) return null;
 
   // 3. Compute sensible stop & target — refuse to publish if stop cannot be validated
   const atrPct = calcAtrPct(asset.candles, asset.price, 14);
@@ -152,6 +156,29 @@ export function buildSetupFromSignals({
   let stop = roundPrice(
     chosenDir === 'long' ? entry * (1 - stopPct / 100) : entry * (1 + stopPct / 100)
   );
+  let targetPct = Math.max(cfg.minTargetPct, Number((stopPct * cfg.rr).toFixed(2)));
+  let target = roundPrice(
+    chosenDir === 'long' ? entry * (1 + targetPct / 100) : entry * (1 - targetPct / 100)
+  );
+
+  // If we have a CONFIRMED institutional chart pattern, anchor stop & target to real market structure
+  if (confirmedStructure?.meta?.structuralStop && confirmedStructure?.meta?.structuralTarget) {
+    const sStop = roundPrice(confirmedStructure.meta.structuralStop);
+    const sTarget = roundPrice(confirmedStructure.meta.structuralTarget);
+    const sStopPct = Number(((Math.abs(entry - sStop) / entry) * 100).toFixed(2));
+    const sTargetPct = Number(((Math.abs(sTarget - entry) / entry) * 100).toFixed(2));
+    const structValid =
+      sStopPct >= 0.35 &&
+      sStopPct <= 5.0 &&
+      sTargetPct >= cfg.minTargetPct * 0.85 &&
+      (chosenDir === 'long' ? sStop < entry && sTarget > entry : sStop > entry && sTarget < entry);
+    if (structValid) {
+      stop = sStop;
+      stopPct = sStopPct;
+      target = sTarget;
+      targetPct = sTargetPct;
+    }
+  }
 
   // Stop-hunt & liquidation cluster guard: nudge stop slightly past nearby sweep clusters
   const recentSlice = (asset.candles || []).slice(-24);
@@ -190,10 +217,12 @@ export function buildSetupFromSignals({
     }
   }
 
-  const targetPct = Math.max(cfg.minTargetPct, Number((stopPct * cfg.rr).toFixed(2)));
-  const target = roundPrice(
-    chosenDir === 'long' ? entry * (1 + targetPct / 100) : entry * (1 - targetPct / 100)
-  );
+  if (!confirmedStructure?.meta?.structuralTarget) {
+    targetPct = Math.max(cfg.minTargetPct, Number((stopPct * cfg.rr).toFixed(2)));
+    target = roundPrice(
+      chosenDir === 'long' ? entry * (1 + targetPct / 100) : entry * (1 - targetPct / 100)
+    );
+  }
 
   // Final sanity check on stop/entry/target ordering
   const validLevels =
@@ -218,12 +247,13 @@ export function buildSetupFromSignals({
     return null;
   }
 
-  // Prefer a price-truth/catalyst signal as the headline reason over raw wallet positioning
+  // Prefer confirmed chart structure, then other price-truth/catalyst signals as the headline reason
   const priceAligned = aligned.filter((s) => PRICE_TRUTH_SIGNALS.has(s.signalId));
-  const primarySignal = [...(priceAligned.length ? priceAligned : aligned)].sort(
-    (a, b) => b.score - a.score
-  )[0];
-  const expiresAt = new Date(now + cfg.ttlMs).toISOString();
+  const primarySignal =
+    confirmedStructure ||
+    [...(priceAligned.length ? priceAligned : aligned)].sort((a, b) => b.score - a.score)[0];
+  const ttlMs = confirmedStructure ? 6 * 60 * 60 * 1000 : cfg.ttlMs;
+  const expiresAt = new Date(now + ttlMs).toISOString();
   const shortHash = crypto
     .createHash('sha1')
     .update(`${asset.symbol}:${chosenDir}:${Math.floor(now / 300000)}`)
@@ -246,6 +276,12 @@ export function buildSetupFromSignals({
     asset: asset.symbol,
     direction: chosenDir,
     confidence: scoreToConfidence(netScore),
+    pattern: confirmedStructure?.meta?.pattern || null,
+    timeframe: confirmedStructure?.meta?.timeframe || null,
+    htfBias: confirmedStructure?.meta
+      ? `4H ${confirmedStructure.meta.htfBias4h} · 1H ${confirmedStructure.meta.htfBias1h}`
+      : null,
+    confirmationRule: confirmedStructure?.meta?.confirmationRule || null,
     reason: primarySignal.reason,
     buyPlan,
     exitPlan,

@@ -17,6 +17,7 @@ import { PreMarketBriefService } from './preMarketBrief.js';
 import { PersonalTradeTracker } from './myTrades.js';
 import { OptionsFlowService } from './optionsFlow.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
+import { analyzeChartStructure } from './chartStructure.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
@@ -57,8 +58,22 @@ function buildFullPayload(wagerUsd = 100) {
     );
   }
   const liveOptions = optionsFlow.getAll();
+  const assetsWithStructure = {};
+  const stalkingSetups = [];
+  for (const [sym, data] of Object.entries(snap.assets)) {
+    const structure = analyzeChartStructure(data);
+    assetsWithStructure[sym] = { ...data, structure };
+    if (structure?.setup?.status === 'WAITING_CONFIRMATION') {
+      stalkingSetups.push({
+        asset: sym,
+        htfBias4h: structure.htfBias4h,
+        htfBias1h: structure.htfBias1h,
+        ...structure.setup,
+      });
+    }
+  }
   const setups = buildAllSetups(
-    snap.assets,
+    assetsWithStructure,
     snap.benchmarks,
     snap.dailyBenchmarks,
     eventGuard,
@@ -66,7 +81,7 @@ function buildFullPayload(wagerUsd = 100) {
     liveOptions
   );
   const upcomingCatalysts = collectAllCatalysts({
-    assets: snap.assets,
+    assets: assetsWithStructure,
     benchmarks: snap.benchmarks,
     globalSentiment: snap.globalSentiment,
     optionsFlow: liveOptions,
@@ -81,12 +96,13 @@ function buildFullPayload(wagerUsd = 100) {
     marketRadar: radar.getLatest(),
     upcomingEvents: eventGuard.getUpcomingEvents(),
     upcomingCatalysts,
+    stalkingSetups,
     optionsFlow: liveOptions,
     preMarketBrief: preMarketBrief.getLatest(snap),
     myTrades: myTrades.getSummary(snap.assets),
     globalSentiment: snap.globalSentiment,
     benchmarks: snap.benchmarks,
-    assets: snap.assets,
+    assets: assetsWithStructure,
     opportunities,
     setups,
   };
@@ -124,6 +140,15 @@ app.get('/api/catalysts', (_req, res) => {
       optionsFlow: liveOptions,
     }),
   });
+});
+
+app.get('/api/patterns', (_req, res) => {
+  const snap = hub.getSnapshot();
+  const patterns = {};
+  for (const [sym, data] of Object.entries(snap.assets)) {
+    patterns[sym] = analyzeChartStructure(data);
+  }
+  res.json({ updatedAt: snap.ts, patterns });
 });
 
 app.get('/api/premarket-brief', (_req, res) => {

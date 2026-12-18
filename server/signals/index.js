@@ -5,6 +5,7 @@ import { macroSignal } from './macroSignal.js';
 import { stockModelSignal } from './stockModelSignal.js';
 import { eventGuardSignal } from './eventGuardSignal.js';
 import { catalystContextSignal } from './catalystContextSignal.js';
+import { structureSignal } from './structureSignal.js';
 
 /**
  * Signal Registry:
@@ -13,6 +14,7 @@ import { catalystContextSignal } from './catalystContextSignal.js';
  */
 export const SIGNAL_MODULES = [
   eventGuardSignal,
+  structureSignal,
   catalystContextSignal,
   trendSignal,
   whaleFlowSignal,

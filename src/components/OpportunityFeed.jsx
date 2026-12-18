@@ -25,6 +25,7 @@ export default function OpportunityFeed({
   opportunities,
   upcomingEvents,
   upcomingCatalysts,
+  stalkingSetups,
   benchmarks,
   optionsFlow,
   preMarketBrief,
@@ -45,6 +46,7 @@ export default function OpportunityFeed({
   const followed = new Set(prefs.assets || ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD']);
   const visible = (setups || []).filter((s) => followed.has(s.asset));
   const visibleCatalysts = (upcomingCatalysts || []).filter((c) => followed.has(c.asset));
+  const visibleStalking = (stalkingSetups || []).filter((st) => followed.has(st.asset));
   const actionable = visible.filter((s) => s.direction === 'long' || s.direction === 'short');
   const warnings = visible.filter((s) => s.direction === 'avoid');
   const closedMarketWarnings = warnings.filter((s) =>
@@ -319,9 +321,20 @@ export default function OpportunityFeed({
                     <span className={`opp-dir-pill ${isLong ? 'long' : 'short'}`}>
                       {isLong ? 'Long' : 'Short'}
                     </span>
+                    {s.pattern && (
+                      <span className="opp-conf-badge">{s.pattern}</span>
+                    )}
                   </div>
                   <ConfidenceLabel level={s.confidence} />
                 </div>
+
+                {(s.htfBias || s.confirmationRule) && (
+                  <div className="opp-fee-strip mono" style={{ marginTop: 0, marginBottom: 8 }}>
+                    {s.htfBias && <strong>{s.htfBias}</strong>}
+                    {s.htfBias && s.confirmationRule ? ' · ' : ''}
+                    {s.confirmationRule}
+                  </div>
+                )}
 
                 <p className="opp-reason">{s.reason}</p>
 
@@ -497,6 +510,38 @@ export default function OpportunityFeed({
               </article>
             );
           })}
+        </div>
+      )}
+
+      {/* Waiting for Confirmation (Stalking — Do Not Enter Yet) */}
+      {visibleStalking.length > 0 && (
+        <div className="feed-warnings" style={{ marginTop: 18 }}>
+          <div className="feed-section-label">
+            Waiting for confirmation (stalking — do not enter yet)
+          </div>
+          <div className="feed-list">
+            {visibleStalking.map((st) => (
+              <article key={`stalk-${st.asset}-${st.pattern}`} className="opp-card">
+                <div className="opp-card-top">
+                  <div className="opp-asset-row">
+                    <span className="opp-asset">{st.asset}</span>
+                    <span className="opp-conf-badge">
+                      {st.direction === 'long' ? 'Watch Long' : 'Watch Short'} · {st.pattern}
+                    </span>
+                  </div>
+                  <span className="mono text-muted" style={{ fontSize: 11 }}>
+                    4H {st.htfBias4h} · 1H {st.htfBias1h}
+                  </span>
+                </div>
+                <p className="opp-reason">{st.summary}</p>
+                <div className="opp-fee-strip mono">
+                  <strong>Confirmation needed:</strong> {st.confirmationRule} · Planned Stop{' '}
+                  <strong>{fmtPrice(st.stop)}</strong> · Target{' '}
+                  <strong>{fmtPrice(st.target)}</strong> (1:{st.rr})
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       )}
 

@@ -260,6 +260,49 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       }
     }
 
+    // Automated Chart Structure Drawings: Unmitigated FVGs, Order Blocks, and Liquidity Pools
+    const struct = asset.structure;
+    if (struct) {
+      // 1. Fair Value Gap (FVG) shaded bands
+      for (const fvg of struct.zones?.fvgs || []) {
+        if (fvg.top < minP || fvg.bottom > maxP) continue;
+        const yTop = yFor(Math.min(maxP, fvg.top));
+        const yBot = yFor(Math.max(minP, fvg.bottom));
+        const isBull = fvg.type === 'BULL_FVG';
+        ctx.save();
+        ctx.fillStyle = isBull ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)';
+        ctx.fillRect(pad.left, yTop, chartW, Math.max(3, yBot - yTop));
+        ctx.fillStyle = isBull ? '#089981' : '#f23645';
+        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.fillText(isBull ? 'Bull FVG' : 'Bear FVG', pad.left + 4, yTop + 10);
+        ctx.restore();
+      }
+
+      // 2. Liquidity Pool lines (EQH / EQL / PDH / PDL)
+      const liqLines = [
+        [struct.levels?.eqh, 'EQH LIQ', '#f23645'],
+        [struct.levels?.eql, 'EQL LIQ', '#089981'],
+        [struct.levels?.pdh, 'PDH', 'rgba(242, 54, 69, 0.7)'],
+        [struct.levels?.pdl, 'PDL', 'rgba(8, 153, 129, 0.7)'],
+      ];
+      for (const [lvl, lbl, color] of liqLines) {
+        if (!lvl || lvl < minP || lvl > maxP) continue;
+        const yL = yFor(lvl);
+        ctx.save();
+        ctx.setLineDash([2, 3]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(pad.left, yL);
+        ctx.lineTo(w - pad.right, yL);
+        ctx.stroke();
+        ctx.fillStyle = color;
+        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.fillText(`${lbl} $${lvl}`, pad.left + 58, yL - 3);
+        ctx.restore();
+      }
+    }
+
     // Horizontal setup lines & non-overlapping axis badges
     for (const tag of activeTags) {
       if (tag.lineColor) {
