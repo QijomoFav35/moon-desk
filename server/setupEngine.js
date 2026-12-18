@@ -43,10 +43,10 @@ const CONFIDENCE_RANK = { high: 3, medium: 2, low: 1 };
  *   If a sensible stop cannot be computed, the setup is NOT published (returns null).
  * - "avoid" warnings carry no trade levels (entry/stop/target are null) and always have an expiry.
  */
-export function buildSetupFromSignals({ asset, benchmarks, allAssets }) {
+export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets }) {
   if (!asset?.symbol || !asset?.price || asset.price <= 0) return null;
 
-  const signals = runAllSignals({ asset, benchmarks, allAssets });
+  const signals = runAllSignals({ asset, benchmarks, dailyBenchmarks, allAssets });
   if (!signals.length) return null;
 
   const now = Date.now();
@@ -163,10 +163,10 @@ export function buildSetupFromSignals({ asset, benchmarks, allAssets }) {
   };
 }
 
-export function buildAllSetups(assets, benchmarks) {
+export function buildAllSetups(assets, benchmarks, dailyBenchmarks) {
   const list = [];
   for (const asset of Object.values(assets || {})) {
-    const setup = buildSetupFromSignals({ asset, benchmarks, allAssets: assets });
+    const setup = buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets: assets });
     if (setup) list.push(setup);
   }
   // Sort: highest confidence first, directional opportunities before avoid warnings, newest first

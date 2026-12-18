@@ -51,6 +51,7 @@ export class MarketFeedHub {
       QQQ: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
       DXY: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
     };
+    this.dailyBenchmarks = { QQQ: [], SPY: [], VIX: [] };
     this.cryptoProvider = 'binance';
     this.cryptoWs = null;
     this.reconnectTimer = null;
@@ -81,6 +82,7 @@ export class MarketFeedHub {
       longShortRatio: null,
       candles: [],
       candles1h: [],
+      dailyCandles: [],
       orderbook: {
         bids: [],
         asks: [],
@@ -113,6 +115,7 @@ export class MarketFeedHub {
       this.fetchYahooAsset('TSLA', 'TSLA'),
       this.fetchYahooAsset('GC=F', 'XAU/USD'),
       this.fetchBenchmarks(),
+      this.fetchDailyModelBars(),
       this.fetchFearGreed(),
       this.fetchAllNews(),
       this.hl.start(),
@@ -153,6 +156,7 @@ export class MarketFeedHub {
     this.intervals.push(
       setInterval(() => {
         this.fetchFearGreed();
+        this.fetchDailyModelBars();
       }, 10 * 60 * 1000)
     );
   }
@@ -966,6 +970,53 @@ export class MarketFeedHub {
     }
   }
 
+  async fetchDailyModelBars() {
+    const fetchOne = async (yahooSym) => {
+      try {
+        const url = `${YAHOO_CHART}/${encodeURIComponent(yahooSym)}?interval=1d&range=6mo`;
+        const res = await this._fetchWithBackoff(`yahoo-daily:${yahooSym}`, url, {
+          headers: { 'User-Agent': 'Mozilla/5.0' },
+        });
+        if (!res || !res.ok) return [];
+        const json = await res.json();
+        const result = json?.chart?.result?.[0];
+        if (!result) return [];
+        const ts = result.timestamp || [];
+        const q = result.indicators?.quote?.[0] || {};
+        const bars = [];
+        for (let i = 0; i < ts.length; i++) {
+          if (q.open?.[i] != null && q.high?.[i] != null && q.low?.[i] != null && q.close?.[i] != null) {
+            bars.push({
+              ts: ts[i] * 1000,
+              open: q.open[i],
+              high: q.high[i],
+              low: q.low[i],
+              close: q.close[i],
+              volume: q.volume?.[i] ?? 0,
+            });
+          }
+        }
+        return bars;
+      } catch (err) {
+        logStepFailure('FeedHub', `fetchDailyModelBars(${yahooSym})`, err);
+        return [];
+      }
+    };
+
+    const [nvda, tsla, qqq, spy, vix] = await Promise.all([
+      fetchOne('NVDA'),
+      fetchOne('TSLA'),
+      fetchOne('QQQ'),
+      fetchOne('SPY'),
+      fetchOne('^VIX'),
+    ]);
+    if (nvda.length) this.assets.NVDA.dailyCandles = nvda;
+    if (tsla.length) this.assets.TSLA.dailyCandles = tsla;
+    if (qqq.length) this.dailyBenchmarks.QQQ = qqq;
+    if (spy.length) this.dailyBenchmarks.SPY = spy;
+    if (vix.length) this.dailyBenchmarks.VIX = vix;
+  }
+
   async fetchFearGreed() {
     try {
       const res = await fetch('https://api.alternative.me/fng/?limit=1');
@@ -1032,6 +1083,7 @@ export class MarketFeedHub {
       cryptoProvider: this.cryptoProvider,
       globalSentiment: this.globalSentiment,
       benchmarks: this.benchmarks,
+      dailyBenchmarks: this.dailyBenchmarks,
       assets: assetsWithHl,
     };
   }

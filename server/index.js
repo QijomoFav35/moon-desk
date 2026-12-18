@@ -47,7 +47,7 @@ function buildFullPayload(wagerUsd = 100) {
       snap.assets
     );
   }
-  const setups = buildAllSetups(snap.assets, snap.benchmarks);
+  const setups = buildAllSetups(snap.assets, snap.benchmarks, snap.dailyBenchmarks);
   return {
     ts: snap.ts,
     stale: snap.stale,

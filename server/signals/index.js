@@ -2,6 +2,7 @@ import { trendSignal } from './trendSignal.js';
 import { whaleFlowSignal } from './whaleFlowSignal.js';
 import { sentimentSignal } from './sentimentSignal.js';
 import { macroSignal } from './macroSignal.js';
+import { stockModelSignal } from './stockModelSignal.js';
 
 /**
  * Signal Registry:
@@ -13,6 +14,7 @@ export const SIGNAL_MODULES = [
   whaleFlowSignal,
   sentimentSignal,
   macroSignal,
+  stockModelSignal,
 ];
 
 export function runAllSignals(ctx) {
