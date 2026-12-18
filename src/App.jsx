@@ -12,6 +12,7 @@ import ReceiptBanner from './components/ReceiptBanner';
 import TrackRecordPage from './components/TrackRecordPage';
 import HowItWorksPage from './components/HowItWorksPage';
 import TrendsPage from './components/TrendsPage';
+import AlertLogPage from './components/AlertLogPage';
 import OpportunityFeed from './components/OpportunityFeed';
 import OnboardingModal from './components/OnboardingModal';
 import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
@@ -469,6 +470,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`btn-sm ${route === '/alerts' ? 'alert-active' : ''}`}
+            onClick={() => navigate(route === '/alerts' ? '/' : '/alerts')}
+          >
+            Alert Log
+          </button>
+          <button
+            type="button"
             className={`btn-sm ${route === '/trends' ? 'alert-active' : ''}`}
             onClick={() => navigate(route === '/trends' ? '/' : '/trends')}
           >
@@ -505,6 +513,8 @@ export default function App() {
 
       {route === '/track-record' ? (
         <TrackRecordPage onBack={() => navigate('/')} />
+      ) : route === '/alerts' ? (
+        <AlertLogPage onBack={() => navigate('/')} />
       ) : route === '/trends' ? (
         <TrendsPage onBack={() => navigate('/')} />
       ) : route === '/how-it-works' ? (
@@ -768,6 +778,13 @@ export default function App() {
 
       <footer className="desk-footer">
         <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="footer-link"
+            onClick={() => navigate('/alerts')}
+          >
+            Alert Log
+          </button>
           <button
             type="button"
             className="footer-link"

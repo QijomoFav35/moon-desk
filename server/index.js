@@ -178,10 +178,34 @@ app.get('/api/v2/status', (_req, res) => {
   res.json(v2Engine.getStatus());
 });
 
+app.post('/api/v2/scan', async (_req, res) => {
+  try {
+    await v2Engine.runScan();
+    res.json({ ok: true, status: v2Engine.getStatus() });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: sanitizeError(err) });
+  }
+});
+
+app.post('/api/v2/config', async (req, res) => {
+  try {
+    const { riskPct, muted } = req.body || {};
+    if (riskPct != null) {
+      await v2Engine.bot.handleCommand(`/risk ${Number(riskPct)}`, v2Engine.enabledConfig.enabled.length);
+    }
+    if (typeof muted === 'boolean') {
+      await v2Engine.bot.handleCommand(muted ? '/mute 4h' : '/mute off', v2Engine.enabledConfig.enabled.length);
+    }
+    res.json({ ok: true, status: v2Engine.getStatus() });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: sanitizeError(err) });
+  }
+});
+
 app.post('/api/v2/test-alerts', async (_req, res) => {
   try {
     const out = await v2Engine.sendTestAlerts();
-    res.json({ ok: true, ...out });
+    res.json({ ok: true, ...out, status: v2Engine.getStatus() });
   } catch (err) {
     res.status(502).json({ ok: false, error: sanitizeError(err) });
   }
