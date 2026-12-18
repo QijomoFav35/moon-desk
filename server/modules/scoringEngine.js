@@ -1,3 +1,4 @@
+import { MODEL, sizePlan } from '../../shared/risk.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -95,9 +96,10 @@ export function combineModulesForAsset({
 
         const { entry, stop, target, rewardRisk, timeframe, pattern } = chart.evidence;
         const suggestedMaxLeverage = calcSafeMaxLeverage(entry, stop, 20);
-        const riskUsd = Number(((accountSize * riskPct) / 100).toFixed(2));
-        const stopFrac = Math.abs(entry - stop) / entry;
-        const positionUsd = stopFrac > 0 ? Math.round(riskUsd / stopFrac) : 0;
+        const plan = sizePlan({ entry, stop, target, direction: dir, suggestedMaxLeverage }, {accountSize, riskPct});
+        if (!plan?.allowed) continue;
+        const riskUsd = plan.netLossUsd;
+        const positionUsd = plan.notionalUsd;
         const expiryHours = TF_EXPIRY_HOURS[timeframe] || 8;
         const expiresAt = new Date(nowTs + expiryHours * 3600 * 1000).toISOString();
 
@@ -120,7 +122,9 @@ export function combineModulesForAsset({
           stop,
           target,
           rewardRisk,
-          suggestedMaxLeverage,
+          suggestedMaxLeverage: plan.leverage,
+          netRR: plan.netRR,
+          strategyVersion: MODEL,
           riskPct,
           riskUsd,
           positionUsd,

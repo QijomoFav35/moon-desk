@@ -22,6 +22,14 @@ function statusMeta(status) {
 
 export default function AlertLogPage({ onBack }) {
   const [data, setData] = useState(null);
+  const [ack, setAck] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('desk_ack') || '[]'); } catch { return []; }
+  });
+  const acknowledge = id => {
+    const next = [id, ...ack].slice(0,300);
+    setAck(next);
+    try { localStorage.setItem('desk_ack',JSON.stringify(next)); } catch { /* Session only */ }
+  };
   const [filter, setFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState(null);
@@ -107,7 +115,7 @@ export default function AlertLogPage({ onBack }) {
   const openCount = tradeAlerts.filter((a) => a.status === 'open').length;
   const closedTrades = tradeAlerts.filter((a) => a.status !== 'open');
   const wins = closedTrades.filter((a) => a.status === 'hit_target').length;
-  const netR = Number(
+  const grossR = Number(
     closedTrades.reduce((sum, a) => sum + (Number(a.resultR) || 0), 0).toFixed(2)
   );
 
@@ -189,9 +197,9 @@ export default function AlertLogPage({ onBack }) {
           <span className="tr-stat-val text-bull">{wins}</span>
         </div>
         <div className="tr-stat">
-          <span className="metric-label">Closed Net R</span>
-          <span className={`tr-stat-val ${netR >= 0 ? 'text-bull' : 'text-bear'}`}>
-            {closedTrades.length > 0 ? `${netR >= 0 ? '+' : ''}${netR}R` : '—'}
+          <span className="metric-label">Closed gross R</span>
+          <span className={`tr-stat-val ${grossR >= 0 ? 'text-bull' : 'text-bear'}`}>
+            {closedTrades.length > 0 ? `${grossR >= 0 ? '+' : ''}${grossR}R` : '—'}
           </span>
         </div>
       </div>
@@ -295,6 +303,9 @@ export default function AlertLogPage({ onBack }) {
                     {a.pattern && <span className="play-driver-badge">{a.pattern}</span>}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <button type="button" className="btn-sm" disabled={ack.includes(a.id)} onClick={()=>acknowledge(a.id)}>
+                      {ack.includes(a.id)?'Acknowledged':'Acknowledge'}
+                    </button>
                     <span className={`badge ${badge.cls}`}>{badge.label}</span>
                     <span className="mono text-muted" style={{ fontSize: 11 }}>
                       {fmtDateTime(a.createdAt)}
@@ -327,7 +338,7 @@ export default function AlertLogPage({ onBack }) {
                         <span className="play-level-val text-bull">{fmtPrice(a.target)}</span>
                       </div>
                       <div className="play-level-box">
-                        <span className="play-level-lbl">R:R / Outcome</span>
+                        <span className="play-level-lbl">Gross R:R / outcome</span>
                         <span className="play-level-val">
                           1:{a.rewardRisk}
                           {a.resultR != null && (

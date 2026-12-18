@@ -1,13 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, Moon, Send, SlidersHorizontal, Sun, X } from 'lucide-react';
-import PriceChart from './components/PriceChart';
-import SharpFlowPanel from './components/SharpFlowPanel';
-import WhaleAndBook from './components/WhaleAndBook';
-import SetupPanel from './components/SetupPanel';
-import DeskBriefPanel from './components/DeskBriefPanel';
-import MarketRadarPanel from './components/MarketRadarPanel';
-import NewsFeed from './components/NewsFeed';
-import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
+import Terminal from './components/Terminal';
+import { decisions, quality } from '../shared/risk';
+import { portfolio } from '../shared/analytics';
+import { computeLivePaperPnl } from './components/PaperJournal';
 import ReceiptBanner from './components/ReceiptBanner';
 import TrackRecordPage from './components/TrackRecordPage';
 import HowItWorksPage from './components/HowItWorksPage';
@@ -15,7 +11,7 @@ import TrendsPage from './components/TrendsPage';
 import AlertLogPage from './components/AlertLogPage';
 import OpportunityFeed from './components/OpportunityFeed';
 import OnboardingModal from './components/OnboardingModal';
-import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
+import { fmtPrice, fmtUsd } from './utils/format';
 import { getExchangeLabel } from './utils/exchanges';
 import {
   fireBrowserNotification,
@@ -70,24 +66,31 @@ export default function App() {
       return DEFAULT_PREFS;
     }
   });
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clientMs, setNowMs] = useState(() => Date.now());
   const [snapshot, setSnapshot] = useState(() => {
     try {
       const cached = sessionStorage.getItem(SNAPSHOT_CACHE_KEY);
-      return cached ? JSON.parse(cached) : null;
+      if (!cached) return null;
+      const saved = JSON.parse(cached);
+      return Date.now() - saved.receivedOnClient < 90000 && saved.receivedOnClient <= Date.now() ? saved : null;
     } catch {
       return null;
     }
   });
+  const nowMs = snapshot?.receivedOnClient
+    ? snapshot.ts + Math.max(0,clientMs - snapshot.receivedOnClient)
+    : clientMs;
   const [wsConnected, setWsConnected] = useState(false);
-  const [selectedSymbol, setSelectedSymbol] = useState('BTC');
-  const [wager, setWager] = useState(100);
-  const [leverageOverride, setLeverageOverride] = useState(null);
-  const [targetOverride, setTargetOverride] = useState(null);
-  const [stopOverride, setStopOverride] = useState(null);
+  const [selectedSymbol, setSelectedSymbol] = useState(() =>
+    new URLSearchParams(location.search).get('market') || prefs.symbol || 'BTC');
   const [alertsEnabled, setAlertsEnabled] = useState(false);
   const [activeAlert, setActiveAlert] = useState(null);
   const [receipt, setReceipt] = useState(null);
+  useEffect(() => {
+    if (!receipt) return;
+    const timer = setTimeout(()=>setReceipt(null),6000);
+    return ()=>clearTimeout(timer);
+  },[receipt]);
   const [tgStatus, setTgStatus] = useState(null);
   const [showPrefsModal, setShowPrefsModal] = useState(false);
   const [nyClock, setNyClock] = useState('');
@@ -130,7 +133,7 @@ export default function App() {
       setNowMs(Date.now());
       try {
         setNyClock(
-          new Date().toLocaleTimeString('en-US', {
+          new Date(Date.now() + (snapshot?.assets?.BTC?.clockOffsetMs || 0) + (snapshot?.ts - snapshot?.receivedOnClient || 0)).toLocaleTimeString('en-US', {
             timeZone: 'America/New_York',
             hour: '2-digit',
             minute: '2-digit',
@@ -145,7 +148,7 @@ export default function App() {
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [snapshot?.assets?.BTC?.clockOffsetMs, Boolean(snapshot?.receivedOnClient)]);
 
   useEffect(() => {
     try {
@@ -174,7 +177,7 @@ export default function App() {
       fetch('/api/snapshot', { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (alive && d) setSnapshot(d);
+          if (alive && d) setSnapshot(old => old?.ts > d.ts ? old : {...d,receivedOnClient:Date.now()});
         })
         .catch(() => {});
     };
@@ -200,7 +203,7 @@ export default function App() {
         try {
           const parsed = JSON.parse(ev.data);
           lastWsMsgTs = Date.now();
-          if (alive) setSnapshot(parsed);
+          if (alive) setSnapshot(old => old?.ts > parsed.ts ? old : {...parsed,receivedOnClient:Date.now()});
         } catch {
           // ignore
         }
@@ -252,12 +255,15 @@ export default function App() {
     };
   }, []);
 
-  // Browser alerts reusing the common Phase 1 setup object, filtered to user's followed coins
+  const book = useMemo(()=>portfolio(trades, snapshot?.assets, prefs.accountSize, nowMs), [trades,snapshot,prefs.accountSize,nowMs]);
+  const rows = useMemo(()=>decisions(snapshot,nowMs,prefs,book.available)
+    .filter(r=>prefs.assets.includes(r.symbol)),[snapshot,nowMs,prefs,book.available]);
+  const confirmed = rows.filter(r=>r.status==='Confirmed').map(r=>r.signal);
   useEffect(() => {
     if (!alertsEnabled || !Array.isArray(snapshot?.setups)) return;
     const followed = new Set(prefs.assets || TICKER_ORDER);
 
-    for (const s of snapshot.setups) {
+    for (const s of confirmed) {
       if (!followed.has(s.asset)) continue;
       if (s.direction !== 'long' && s.direction !== 'short') continue;
       if (s.confidence !== 'high') continue;
@@ -265,13 +271,13 @@ export default function App() {
 
       alertedSetupIdsRef.current.add(s.id);
       const dirLabel = s.direction === 'long' ? 'Long' : 'Short';
-      const msg = `${s.asset} ${dirLabel} (High confidence) — Entry ${fmtPrice(s.entry)}, Stop ${fmtPrice(s.stop)}, Target ${fmtPrice(s.target)}`;
+      const msg = `${s.asset} ${dirLabel} (Confirmed) — Entry ${fmtPrice(s.entry)}, Stop ${fmtPrice(s.stop)}, Target ${fmtPrice(s.target)}`;
       playDeskChime('signal');
       fireBrowserNotification(`Moon Desk: ${s.asset} ${dirLabel}`, `${s.reason} (${msg})`);
-      setActiveAlert({ sym: s.asset, msg, ts: Date.now() });
+      setActiveAlert({ id:s.id, sym: s.asset, msg, ts: Date.now() });
       break;
     }
-  }, [alertsEnabled, snapshot, prefs.assets]);
+  }, [alertsEnabled, rows]);
 
   // Auto-settle open paper trades on TP, SL, or Bust
   useEffect(() => {
@@ -281,7 +287,7 @@ export default function App() {
       const next = prev.map((t) => {
         if (t.status !== 'OPEN') return t;
         const livePrice = snapshot.assets[t.symbol]?.price;
-        if (!livePrice) return t;
+        if (!livePrice || ['stale','missing','clock skew'].includes(quality(snapshot.assets[t.symbol],nowMs))) return t;
 
         const isUp = t.direction === 'UP';
         const hitBust = isUp ? livePrice <= t.bustPrice : livePrice >= t.bustPrice;
@@ -311,22 +317,7 @@ export default function App() {
     });
   }, [snapshot]);
 
-  const currentAsset = snapshot?.assets?.[selectedSymbol];
-  const currentOpp = snapshot?.opportunities?.[selectedSymbol];
 
-  const topOpportunity = useMemo(() => {
-    if (!snapshot?.opportunities || !snapshot?.assets) return null;
-    let best = null;
-    for (const sym of TICKER_ORDER) {
-      const opp = snapshot.opportunities[sym];
-      const a = snapshot.assets[sym];
-      if (!opp || !a?.price || !opp.alertEligible) continue;
-      if (!best || opp.confidence > best.opp.confidence) {
-        best = { sym, opp, asset: a };
-      }
-    }
-    return best;
-  }, [snapshot]);
 
   const handleTestTelegram = async () => {
     setTgStatus('Sending...');
@@ -349,29 +340,10 @@ export default function App() {
     setTimeout(() => setTgStatus(null), 4000);
   };
 
-  const activeSetup = useMemo(() => {
-    if (!currentAsset?.price || !currentOpp?.setup) return null;
-    const dir =
-      currentOpp.direction === 'STAND_ASIDE'
-        ? currentOpp.previewDirection
-        : currentOpp.direction;
-    const lev = leverageOverride ?? currentOpp.setup.leverage;
-    const targetPct = targetOverride ?? currentOpp.setup.targetMovePct;
-    const stopPct = stopOverride ?? currentOpp.setup.stopMovePct;
-    return calculatePosition({
-      entryPrice: currentAsset.price,
-      direction: dir,
-      wagerUsd: wager,
-      leverage: lev,
-      stopMovePct: stopPct,
-      targetMovePct: targetPct,
-    });
-  }, [currentAsset?.price, currentOpp, wager, leverageOverride, targetOverride, stopOverride]);
+
 
   const handleSelectSymbol = (sym) => {
-    setSelectedSymbol(sym);
-    setLeverageOverride(null);
-    setTargetOverride(null);
+
     setStopOverride(null);
   };
 
@@ -388,20 +360,19 @@ export default function App() {
     }
   };
 
-  const handleLogPaperTrade = () => {
-    if (!currentAsset?.price || !currentOpp || !activeSetup) return;
-    const dir =
-      currentOpp.direction === 'STAND_ASIDE'
-        ? currentOpp.previewDirection
-        : currentOpp.direction;
-
+  const handleLogPaperTrade = (selectedSymbol,activeSetup) => {
+    const row = rows.find(r=>r.symbol===selectedSymbol);
+    if (row?.status !== 'Confirmed' || !activeSetup.allowed || activeSetup !== row.plan) return;
+    const dir = activeSetup.direction === 'long' ? 'UP' : 'DOWN';
     const newTrade = {
       id: `${selectedSymbol}-${Date.now()}`,
       symbol: selectedSymbol,
       direction: dir,
       wagerUsd: activeSetup.wagerUsd,
       leverage: activeSetup.leverage,
-      entryPrice: currentAsset.price,
+      entryPrice: activeSetup.entry,
+      maxLoss: activeSetup.netLossUsd,
+      slippageBps: activeSetup.slippageBps,
       autoProfitPrice: activeSetup.autoProfitPrice,
       autoLossPrice: activeSetup.autoLossPrice,
       bustPrice: activeSetup.bustPrice,
@@ -414,7 +385,7 @@ export default function App() {
     setReceipt({
       title: 'Paper Trade Logged',
       summary: `${selectedSymbol} ${dir} ${fmtUsd(activeSetup.wagerUsd)} @ ${activeSetup.leverage}x`,
-      detail: `Entry ${fmtPrice(currentAsset.price)} · TP ${fmtPrice(activeSetup.autoProfitPrice)} · SL ${fmtPrice(activeSetup.autoLossPrice)}`,
+      detail: `Entry ${fmtPrice(activeSetup.entry)} · TP ${fmtPrice(activeSetup.autoProfitPrice)} · SL ${fmtPrice(activeSetup.autoLossPrice)}`,
     });
   };
 
@@ -456,7 +427,7 @@ export default function App() {
             {moodWord}
           </span>
           <span className="updated-ago mono">
-            {updatedSecAgo != null ? `updated ${updatedSecAgo}s ago` : 'connecting...'}
+            {updatedSecAgo != null ? `Snapshot ${updatedSecAgo}s ago` : 'connecting...'}
           </span>
         </div>
         <div className="header-meta mono">
@@ -574,13 +545,14 @@ export default function App() {
         <>
           <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
           <OpportunityFeed
-            setups={snapshot?.setups || []}
+            rows={rows}
+            setups={[...confirmed,...(snapshot?.setups||[]).filter(s=>s.direction==='avoid')]}
             assets={snapshot?.assets}
             opportunities={snapshot?.opportunities}
             upcomingEvents={snapshot?.upcomingEvents || []}
             upcomingCatalysts={snapshot?.upcomingCatalysts || []}
             catalystPulse={snapshot?.catalystPulse || null}
-            stalkingSetups={snapshot?.stalkingSetups || []}
+
             benchmarks={snapshot?.benchmarks || null}
             optionsFlow={snapshot?.optionsFlow || null}
             preMarketBrief={snapshot?.preMarketBrief || null}
@@ -602,8 +574,8 @@ export default function App() {
                     entry: setup.entry,
                     stop: setup.stop,
                     target: setup.target,
-                    leverage: setup.feeCheck?.safeMaxLeverage || null,
-                    wagerUsd: sizing?.positionUsd || null,
+                    leverage: sizing.leverage,
+                    wagerUsd: sizing.wagerUsd,
                   }),
                 });
                 const json = await res.json();
@@ -635,7 +607,7 @@ export default function App() {
             }}
             onOpenPro={(sym) => {
               handleSelectSymbol(sym);
-              setPrefs((p) => ({ ...p, proMode: true }));
+              setPrefs((p) => ({ ...p, proMode: true, workspace:'Markets',symbol:sym }));
             }}
           />
         </>
@@ -643,7 +615,7 @@ export default function App() {
         <>
           <ReceiptBanner receipt={receipt} onDismiss={() => setReceipt(null)} />
 
-          {activeAlert && (
+          {activeAlert && confirmed.some(s=>s.id===activeAlert.id) && (
             <div className="alert-banner mono">
               <button
                 type="button"
@@ -663,144 +635,10 @@ export default function App() {
             </div>
           )}
 
-          {topOpportunity && (
-            <div className="top-opp-bar mono">
-              <div className="top-opp-left">
-                <span className="text-muted">TOP SETUP</span>
-                <span
-                  className={`badge ${
-                    topOpportunity.opp.direction === 'UP' ? 'badge-bull' : 'badge-bear'
-                  }`}
-                >
-                  {topOpportunity.sym} {topOpportunity.opp.direction}{' '}
-                  {topOpportunity.opp.confidence}%
-                </span>
-                <span>
-                  Entry {fmtPrice(topOpportunity.asset.price)} / {topOpportunity.opp.setup?.leverage}x
-                  / Exit {fmtPrice(topOpportunity.opp.setup?.autoProfitPrice)} / Stop{' '}
-                  {fmtPrice(topOpportunity.opp.setup?.autoLossPrice)}
-                </span>
-              </div>
-              {selectedSymbol !== topOpportunity.sym && (
-                <button
-                  type="button"
-                  className="btn-sm"
-                  onClick={() => handleSelectSymbol(topOpportunity.sym)}
-                >
-                  Open {topOpportunity.sym}
-                </button>
-              )}
-            </div>
-          )}
-
-          <section className="ticker-strip">
-            {TICKER_ORDER.map((sym) => {
-              const a = snapshot?.assets?.[sym];
-              const opp = snapshot?.opportunities?.[sym];
-              const isActive = sym === selectedSymbol;
-              const eligible = Boolean(opp?.alertEligible);
-              const dir = eligible ? opp.direction : 'FLAT';
-              const overnight = opp?.overnightSharpLean;
-              return (
-                <button
-                  type="button"
-                  key={sym}
-                  className={`ticker-tile ${isActive ? 'active' : ''}`}
-                  onClick={() => handleSelectSymbol(sym)}
-                >
-                  <div className="ticker-top">
-                    <span className="ticker-symbol">{sym}</span>
-                    <span
-                      className={`badge ${
-                        dir === 'UP'
-                          ? 'badge-bull'
-                          : dir === 'DOWN'
-                          ? 'badge-bear'
-                          : overnight
-                          ? 'badge-amber'
-                          : 'badge-neutral'
-                      }`}
-                    >
-                      {dir === 'UP'
-                        ? `LONG ${opp.confidence}%`
-                        : dir === 'DOWN'
-                        ? `SHORT ${opp.confidence}%`
-                        : overnight
-                        ? `SHARPS ${overnight.side}`
-                        : 'FLAT'}
-                    </span>
-                  </div>
-                  <div className="ticker-price-row mono">
-                    <span className="ticker-price">{fmtPrice(a?.price)}</span>
-                    <span
-                      className={`ticker-change ${
-                        (a?.changePct ?? 0) >= 0 ? 'text-bull' : 'text-bear'
-                      }`}
-                    >
-                      {(a?.changePct ?? 0) >= 0 ? '+' : ''}
-                      {(a?.changePct ?? 0).toFixed(2)}%
-                    </span>
-                  </div>
-                  <div className="ticker-bottom">
-                    <span>{a?.assetClass || '—'}</span>
-                    <span>{a?.marketState || 'Loading'}</span>
-                  </div>
-                </button>
-              );
-            })}
-          </section>
-
-          {currentAsset ? (
-            <main className="desk-grid">
-              <div className="left-col">
-                <PriceChart
-                  asset={currentAsset}
-                  opportunity={currentOpp}
-                  customSetup={activeSetup}
-                />
-                <SharpFlowPanel asset={currentAsset} opportunity={currentOpp} />
-                <WhaleAndBook asset={currentAsset} opportunity={currentOpp} />
-                <NewsFeed asset={currentAsset} />
-              </div>
-              <div className="right-col">
-                <SetupPanel
-                  asset={currentAsset}
-                  opportunity={currentOpp}
-                  wager={wager}
-                  setWager={setWager}
-                  leverageOverride={leverageOverride}
-                  setLeverageOverride={setLeverageOverride}
-                  targetOverride={targetOverride}
-                  setTargetOverride={setTargetOverride}
-                  stopOverride={stopOverride}
-                  setStopOverride={setStopOverride}
-                  activeSetup={activeSetup}
-                  onLogPaperTrade={handleLogPaperTrade}
-                />
-                <DeskBriefPanel
-                  asset={currentAsset}
-                  briefEngines={snapshot?.briefEngines}
-                  wager={wager}
-                  leverage={leverageOverride ?? currentOpp?.setup?.leverage ?? 15}
-                />
-              </div>
-            </main>
-          ) : (
-            <div className="section-block empty-state">Connecting to live streams...</div>
-          )}
-
-          <MarketRadarPanel
-            marketRadar={snapshot?.marketRadar}
-            briefEngines={snapshot?.briefEngines}
-            onSelectSymbol={handleSelectSymbol}
-          />
-
-          <PaperJournal
-            trades={trades}
-            assets={snapshot?.assets}
-            onCloseTrade={handleCloseTrade}
-            onClearTrades={() => setTrades([])}
-          />
+          <Terminal rows={rows} snapshot={snapshot} book={book} selected={selectedSymbol}
+            select={handleSelectSymbol} now={nowMs} prefs={prefs} update={setPrefs}
+            log={handleLogPaperTrade} journal={{trades,assets:snapshot?.assets,
+              onCloseTrade:handleCloseTrade,onClearTrades:()=>setTrades([])}}/>
         </>
       )}
 

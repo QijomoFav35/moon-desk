@@ -1,3 +1,4 @@
+import { clockOffset } from '../shared/risk.js';
 import WebSocket from 'ws';
 import { HyperliquidTracker } from './hyperliquidTracker.js';
 import { logStepFailure } from './safeError.js';
@@ -120,7 +121,26 @@ export class MarketFeedHub {
     };
   }
 
+  async sampleClocks() {
+    const sample = async url => {
+      const start = Date.now();
+      const response = await fetch(url, {signal:AbortSignal.timeout(4000),cache:'no-store'});
+      if (!response.ok) return NaN;
+      const data = await response.json();
+      const end = Date.now();
+      if (end-start > 3000) return NaN;
+      return (data.serverTime ?? 1000*data.epoch) - (start+end)/2;
+    };
+    const [a,b] = await Promise.allSettled([
+      sample('https://api.binance.com/api/v3/time'),
+      sample('https://api.exchange.coinbase.com/time'),
+    ]);
+    this.clockOffsetMs = clockOffset(a.value,b.value);
+  }
+
   async start() {
+    this.intervals.push(setInterval(()=>this.sampleClocks(), 300000));
+    await this.sampleClocks();
     // Detect whether Binance Global is reachable from this server region (Render/Railway US regions can return 451)
     await this._detectCryptoProvider();
 
@@ -343,7 +363,11 @@ export class MarketFeedHub {
           const asset = this.assets[targetSymbol];
           const price = parseFloat(msg.price);
           const open24 = parseFloat(msg.open_24h);
-          if (price) asset.price = price;
+          if (price && (!msg.time || Date.parse(msg.time) >= (asset.priceObservedAt || 0))) {
+            asset.price = price;
+            asset.priceReceivedAt = Date.now();
+            asset.priceObservedAt = Date.parse(msg.time) || null;
+          }
           if (open24) {
             asset.prevClose = open24;
             asset.changePct = Number((((price - open24) / open24) * 100).toFixed(2));
@@ -369,7 +393,9 @@ export class MarketFeedHub {
 
   _applyLiveCryptoTick(targetSymbol, price, qty, usdValue, side, tradeId, ts) {
     const asset = this.assets[targetSymbol];
-    if (targetSymbol !== 'XAU/USD' || !asset.price) {
+    if ((targetSymbol !== 'XAU/USD' || !asset.price) && ts >= (asset.priceObservedAt || 0)) {
+      asset.priceObservedAt = ts;
+      asset.priceReceivedAt = Date.now();
       asset.price = price;
       asset.lastUpdate = Date.now();
       if (asset.prevClose) {
@@ -426,6 +452,7 @@ export class MarketFeedHub {
     }
 
     asset.orderbook = {
+      receivedAt: Date.now(),
       bids,
       asks,
       bidTotalUsd: Math.round(bidTotalUsd),
@@ -546,6 +573,8 @@ export class MarketFeedHub {
       }));
       if (asset.candles.length > 0 && !asset.price) {
         asset.price = asset.candles[asset.candles.length - 1].close;
+        asset.priceReceivedAt = Date.now();
+        asset.priceObservedAt = Math.min(Date.now() + (this.clockOffsetMs || 0), asset.candles.at(-1).ts + 300000);
       }
       asset.lastUpdate = Date.now();
     } catch (e) {
@@ -597,6 +626,8 @@ export class MarketFeedHub {
           }));
         if (asset.candles.length > 0 && !asset.price) {
           asset.price = asset.candles[asset.candles.length - 1].close;
+          asset.priceReceivedAt = Date.now();
+          asset.priceObservedAt = Math.min(Date.now() + (this.clockOffsetMs || 0), asset.candles.at(-1).ts + 300000);
         }
       }
 
@@ -720,7 +751,7 @@ export class MarketFeedHub {
       if (targetSymbol === 'XAU/USD' || targetSymbol === 'XAG/USD') {
         asset.marketState = 'LIVE SPOT';
       } else {
-        const now = Math.floor(Date.now() / 1000);
+        const now = Math.floor((Date.now() + (this.clockOffsetMs || 0)) / 1000);
         const reg = meta.currentTradingPeriod?.regular;
         if (reg && now >= reg.start && now <= reg.end) {
           asset.marketState = 'REGULAR';
@@ -762,7 +793,13 @@ export class MarketFeedHub {
         }
       }
 
-      asset.price = livePrice;
+      if (livePrice > 0 && (lastBarClose || meta.regularMarketPrice || hlData?.oraclePx)) {
+        asset.price = livePrice;
+        asset.priceReceivedAt = Date.now();
+        asset.priceObservedAt = asset.marketState === 'REGULAR' && meta.regularMarketTime
+          ? meta.regularMarketTime * 1000
+          : Math.min(Date.now() + (this.clockOffsetMs || 0), (asset.candles.at(-1)?.ts || 0) + 300000);
+      }
       asset.prevClose = prevClose;
       asset.changePct =
         prevClose > 0 ? Number((((livePrice - prevClose) / prevClose) * 100).toFixed(2)) : 0;
@@ -944,7 +981,7 @@ export class MarketFeedHub {
           /<item>[\s\S]*?<title>(.*?)<\/title>[\s\S]*?<link>(.*?)<\/link>[\s\S]*?<pubDate>(.*?)<\/pubDate>/g
         ),
       ];
-      const decodeXml = (s) =>
+      const parseXmlEntities = (s) =>
         s
           .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
           .replace(/&amp;/g, '&')
@@ -955,11 +992,11 @@ export class MarketFeedHub {
           .replace(/&gt;/g, '>');
 
       const items = matches.slice(0, 5).map((m, idx) => {
-        const rawTitle = decodeXml(m[1]);
+        const rawTitle = parseXmlEntities(m[1]);
         const parts = rawTitle.split(' - ');
         const publisher = parts.length > 1 ? parts.pop() : 'Crypto Wire';
         const title = parts.join(' - ') || rawTitle;
-        const link = decodeXml(m[2]);
+        const link = parseXmlEntities(m[2]);
         const ts = Date.parse(m[3]) || Date.now();
         return {
           id: `${targetSymbol}-rss-${idx}-${ts}`,
@@ -1159,11 +1196,15 @@ export class MarketFeedHub {
     let anyStale = false;
 
     for (const [sym, a] of Object.entries(this.assets)) {
-      const ageMs = a.lastUpdate ? now - a.lastUpdate : null;
-      const isStale = ageMs != null && ageMs > 90 * 1000;
+      const offset = this.clockOffsetMs || 0;
+      const observed = a.priceObservedAt ? a.priceObservedAt - offset : a.priceReceivedAt;
+      const isStale = !observed || !a.priceReceivedAt || now - a.priceReceivedAt > 90000 || now - observed > 90000 || observed > now + 5000;
       if (isStale) anyStale = true;
       assetsWithHl[sym] = {
         ...a,
+        priceSourceTs: a.priceObservedAt,
+        priceObservedAt: observed,
+        clockOffsetMs: offset,
         stale: isStale,
         hyperliquid: this.hl.getForSymbol(sym),
       };

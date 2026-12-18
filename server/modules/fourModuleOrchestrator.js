@@ -7,7 +7,9 @@ import { DeskTelegramBot } from './telegramBot.js';
 import { logStepFailure } from '../safeError.js';
 
 export class FourModuleOrchestrator {
-  constructor({ store = null, getLivePrices = () => ({}) } = {}) {
+  constructor({ store = null, getLivePrices = () => ({}), getMarkets = null, canPublish = () => true } = {}) {
+    this.getMarkets = getMarkets;
+    this.canPublish = canPublish;
     this.store = store;
     this.getLivePrices = getLivePrices;
     this.enabledConfig = loadEnabledSetupsConfig();
@@ -30,7 +32,7 @@ export class FourModuleOrchestrator {
     this.timers.push(
       setInterval(() => {
         this.bot
-          .evaluateOpenAlerts(this.getLivePrices(), Date.now())
+          .evaluateOpenAlerts(this.getMarkets?.() || this.getLivePrices(), Date.now())
           .catch((err) => logStepFailure('FourModuleOrchestrator', 'evaluateOpenAlerts', err));
       }, 60 * 1000)
     );
@@ -74,9 +76,13 @@ export class FourModuleOrchestrator {
     for (const sym of assets) {
       try {
         const ohlcv = await fetchMultiTimeframeOhlcv(sym);
-        const chartResults = ['1h', '2h', '4h'].map((tf) =>
-          evaluateChartSetup({ asset: sym, timeframe: tf, candlesByTf: ohlcv })
-        );
+        const now = Date.now() + (this.getMarkets?.()[sym]?.clockOffsetMs || 0);
+        const lengths = { '15m':0.25, '1h':1, '2h':2, '4h':4, '1d':24 };
+        const closed = Object.fromEntries(Object.entries(ohlcv).map(([key,bars]) =>
+          [key, bars.filter(b => b.ts + lengths[key] * 3600000 <= now)]));
+        const chartResults = enabledSetups.filter(rule => rule.asset === sym).map(rule =>
+          evaluateChartSetup({asset:sym, timeframe:rule.timeframe, candlesByTf:closed,
+            params:{...rule.params, enabledPatterns:[rule.pattern]}}));
         const whaleResult = whaleByAsset[sym] || null;
         const newsResult = newsByAsset[sym] || null;
 
@@ -95,7 +101,7 @@ export class FourModuleOrchestrator {
           },
         });
 
-        if (alert) {
+        if (alert && (alert.type !== 'TRADE_ALERT' || (this.getLivePrices()[sym] && this.canPublish(alert)))) {
           await this.bot.dispatchAlert(alert);
         }
       } catch (err) {

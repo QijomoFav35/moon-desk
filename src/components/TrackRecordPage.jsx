@@ -105,12 +105,11 @@ export default function TrackRecordPage({ onBack }) {
           <span className="tr-stat-val text-muted">{totals.expired}</span>
         </div>
         <div className="tr-stat">
-          <span className="metric-label">Closed Green</span>
+          <span className="metric-label">Positive gross closes</span>
           <span className="tr-stat-val">
             {totals.directionalWinRate != null
               ? `${totals.directionalWinRate}%`
-              : totals.winRate != null
-              ? `${totals.winRate}%`
+
               : '—'}
           </span>
         </div>
@@ -132,12 +131,12 @@ export default function TrackRecordPage({ onBack }) {
                 <th>Published</th>
                 <th>Asset</th>
                 <th>Direction</th>
-                <th>Confidence</th>
+                <th>Strategy</th>
                 <th>Entry</th>
                 <th>Stop</th>
                 <th>Target</th>
                 <th>Exit</th>
-                <th>Move</th>
+                <th>Gross move</th><th>Net move</th>
                 <th>Outcome</th>
                 <th>Reason</th>
               </tr>
@@ -158,7 +157,7 @@ export default function TrackRecordPage({ onBack }) {
                         {s.direction}
                       </span>
                     </td>
-                    <td>{s.confidence}</td>
+                    <td>{s.evidence?.pattern || 'Legacy'}</td>
                     <td>{fmtPrice(s.entry)}</td>
                     <td className="text-bear">{fmtPrice(s.stop)}</td>
                     <td className="text-bull">{fmtPrice(s.target)}</td>
@@ -176,6 +175,7 @@ export default function TrackRecordPage({ onBack }) {
                         ? `${s.returnPct >= 0 ? '+' : ''}${s.returnPct}%`
                         : '—'}
                     </td>
+                  <td>{s.evidence?.netPct == null ? '—' : s.evidence.netPct+'%'}</td>
                     <td>
                       <span className={`badge ${badge.cls}`}>{badge.label}</span>
                     </td>

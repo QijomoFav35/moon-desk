@@ -26,7 +26,7 @@ export default function SharpFlowPanel({ asset, opportunity }) {
     <div className="section-block">
       <div className="section-head">
         <div className="section-title">
-          <Crosshair size={14} className="text-amber" /> Hyperliquid Sharps &amp; Perp OI
+          <Crosshair size={14} className="text-amber" /> Tracked positioning · Hyperliquid
           <span className="badge badge-neutral mono">{hl.coin}</span>
           {ind.oiRegimeLabel && (
             <span className={`badge ${regimeClass}`}>{ind.oiRegimeLabel}</span>
@@ -41,7 +41,7 @@ export default function SharpFlowPanel({ asset, opportunity }) {
           {ind.rsBenchmark
             ? `RS 1h: ${ind.rsAlpha1h >= 0 ? '+' : ''}${ind.rsAlpha1h ?? 0}% vs ${ind.rsBenchmark}`
             : hl.sharpsScanned > 0
-            ? `${hl.sharpsScanned} sharps`
+            ? `${hl.sharpsScanned} wallets`
             : 'Scanning...'}
         </span>
       </div>
@@ -134,10 +134,10 @@ export default function SharpFlowPanel({ asset, opportunity }) {
       {/* Sharp Long vs Short Bar */}
       <div className="kv-line mono" style={{ borderBottom: 'none', padding: 0 }}>
         <span className="text-bull">
-          Sharps Long {longPct}% ({fmtCompactUsd(hl.sharpLongUsd)} · {hl.sharpLongCount}w)
+          Tracked long {longPct}% ({fmtCompactUsd(hl.sharpLongUsd)} · {hl.sharpLongCount}w)
         </span>
         <span className="text-bear">
-          Sharps Short {shortPct}% ({fmtCompactUsd(hl.sharpShortUsd)} · {hl.sharpShortCount}w)
+          Tracked short {shortPct}% ({fmtCompactUsd(hl.sharpShortUsd)} · {hl.sharpShortCount}w)
         </span>
       </div>
       <div className="imbalance-bar">

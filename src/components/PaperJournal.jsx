@@ -1,23 +1,14 @@
 import React, { useMemo } from 'react';
 import { BookOpen, Download, Trash2 } from 'lucide-react';
-import { estimateRoiFeePct, fmtPrice, fmtTime, fmtUsd } from '../utils/format';
+import {fmtPrice, fmtTime, fmtUsd} from '../utils/format';
+import {netMove} from '../../shared/risk';
 
 export function computeLivePaperPnl(trade, livePrice) {
   if (!livePrice || !trade.entryPrice) return { netPnl: 0, movePct: 0 };
   const rawMovePct = ((livePrice - trade.entryPrice) / trade.entryPrice) * 100;
   const signedMovePct = trade.direction === 'UP' ? rawMovePct : -rawMovePct;
-  const openFee = trade.wagerUsd * 0.01;
-  const grossPnl = trade.wagerUsd * trade.leverage * (signedMovePct / 100);
-
-  if (grossPnl <= -trade.wagerUsd) {
-    return { netPnl: Number((-trade.wagerUsd - openFee).toFixed(2)), movePct: signedMovePct };
-  }
-  if (grossPnl > 0) {
-    const roiFeePct = estimateRoiFeePct(Math.abs(signedMovePct));
-    const netPnl = grossPnl * (1 - roiFeePct / 100) - openFee;
-    return { netPnl: Number(netPnl.toFixed(2)), movePct: signedMovePct };
-  }
-  return { netPnl: Number((grossPnl - openFee).toFixed(2)), movePct: signedMovePct };
+  const value = trade.wagerUsd * trade.leverage * netMove(signedMovePct / 100,trade.leverage,trade.slippageBps);
+  return { netPnl: Number(value.toFixed(2)), movePct:signedMovePct };
 }
 
 function EquityCurve({ closedTrades }) {
@@ -96,13 +87,13 @@ export default function PaperJournal({ trades, assets, onCloseTrade, onClearTrad
       'ClosedAt',
       'Ticker',
       'Direction',
-      'WagerUSD',
+      'MarginUSD',
       'Leverage',
       'EntryPrice',
       'ExitPrice',
       'AutoProfitPrice',
       'AutoLossPrice',
-      'BustPrice',
+      'EstimatedLiquidation',
       'NetPnlUSD',
       'Status',
     ];

@@ -114,7 +114,9 @@ export function replaySegment({
 }) {
   const tfCandles = candlesByTf?.[timeframe] || [];
   const htfName = timeframe === '1h' ? '4h' : '1d';
-  const allHtf = candlesByTf?.[htfName] || candlesByTf?.['1d'] || [];
+  const sourceTf = candlesByTf?.[htfName] ? htfName : '1d';
+  const allHtf = candlesByTf?.[sourceTf] || [];
+  const lastIdx = Math.min(endIdx, tfCandles.length) - 1;
   const mergedParams = { ...DEFAULT_CHART_PARAMS, ...params, enabledPatterns: [pattern] };
   const maxHold = MAX_HOLD_BARS[timeframe] || 10;
   const tfHours = TF_HOURS[timeframe] || 1;
@@ -122,13 +124,13 @@ export function replaySegment({
   const trades = [];
   let nextAllowedIdx = Math.max(35, startIdx);
 
-  for (let i = nextAllowedIdx; i < Math.min(endIdx, tfCandles.length - 1); i++) {
+  for (let i = nextAllowedIdx; i < lastIdx; i++) {
     if (i < nextAllowedIdx) continue;
 
     // Strictly slice ONLY candles available at bar i close (zero look-ahead)
     const barTs = tfCandles[i].ts;
     const sliceTf = tfCandles.slice(Math.max(0, i - 140), i + 1);
-    const sliceHtf = allHtf.filter((c) => c.ts <= barTs).slice(-80);
+    const sliceHtf = allHtf.filter((c) => c.ts + TF_HOURS[sourceTf] * 3600000 <= barTs + tfHours * 3600000).slice(-80);
 
     const sig = evaluateChartSetup({
       asset,
@@ -142,10 +144,10 @@ export function replaySegment({
     const { entry, stop, target } = sig.evidence;
     const dir = sig.direction;
     let outcome = 'expired';
-    let exitPrice = tfCandles[Math.min(i + maxHold, tfCandles.length - 1)].close;
-    let exitIdx = Math.min(i + maxHold, tfCandles.length - 1);
+    let exitPrice = tfCandles[Math.min(i + maxHold, lastIdx)].close;
+    let exitIdx = Math.min(i + maxHold, lastIdx);
 
-    for (let k = i + 1; k <= Math.min(i + maxHold, tfCandles.length - 1); k++) {
+    for (let k = i + 1; k <= Math.min(i + maxHold, lastIdx); k++) {
       const f = tfCandles[k];
       const hitStop = dir === 'long' ? f.low <= stop : f.high >= stop;
       const hitTarget = dir === 'long' ? f.high >= target : f.low <= target;
@@ -226,7 +228,7 @@ export function runAssetTimeframePatternGrid({
       pattern,
       candlesByTf,
       startIdx: splitIdx,
-      endIdx: tfCandles.length - 1,
+      endIdx: tfCandles.length,
       params: combo.params,
       costs,
     });
@@ -268,4 +270,22 @@ export function runAssetTimeframePatternGrid({
     enabled,
     tried,
   };
+}
+
+/** Expanding training window with disjoint evaluation periods. */
+export function walkForward(options, folds = 3) {
+  const n = options.candlesByTf[options.timeframe]?.length || 0;
+  const initial = Math.floor(n / 2);
+  if (initial < 90 || !Number.isInteger(folds) || folds < 1 || n-initial < folds*10) return [];
+  const cut = i => initial + Math.floor((n-initial)*i/folds);
+  return Array.from({length:folds}, (_,i) => {
+    const startIdx = cut(i), endIdx = cut(i+1);
+    const ranked = options.paramGrid.map(combo => ({
+      combo, train:summarizeTrades(replaySegment({...options,params:combo.params,startIdx:35,endIdx:startIdx}))
+    })).filter(r => r.train.trades >= 3).sort((a,b) => b.train.avgR-a.train.avgR);
+    const best = ranked[0];
+    if (!best || best.train.avgR <= 0) return {startIdx,endIdx,skipped:true};
+    const test = replaySegment({...options,startIdx,endIdx,params:best.combo.params});
+    return {startIdx,endIdx,params:best.combo.name,train:best.train,test:summarizeTrades(test)};
+  });
 }

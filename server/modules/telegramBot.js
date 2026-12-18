@@ -1,3 +1,4 @@
+import { resolveSignal } from '../../shared/risk.js';
 import { logStepFailure } from '../safeError.js';
 
 const STORAGE_KEY_ALERTS = 'phase5_alert_outcomes_v1';
@@ -22,7 +23,7 @@ export function formatTradeAlertMessage(alert) {
   return [
     `<b>[${dir}] ${alert.asset} · ${alert.timeframe}</b>`,
     `<b>Why:</b>\n${whyLines}`,
-    `<b>Entry:</b> ${fmtPx(alert.entry)}  |  <b>Stop:</b> ${fmtPx(alert.stop)}  |  <b>Target:</b> ${fmtPx(alert.target)} · <b>R:R 1:${alert.rewardRisk}</b>`,
+    `<b>Entry:</b> ${fmtPx(alert.entry)}  |  <b>Stop:</b> ${fmtPx(alert.stop)}  |  <b>Target:</b> ${fmtPx(alert.target)} · <b>Gross 1:${alert.rewardRisk} · Net 1:${alert.netRR ?? "—"}</b>`,
     `<b>Suggested max leverage:</b> ${alert.suggestedMaxLeverage}x (liq beyond stop w/ buffer) · Risk ${alert.riskPct}% ($${alert.riskUsd} → $${Number(alert.positionUsd || 0).toLocaleString()} size)`,
     `<b>Backtest:</b> ${alert.backtest.winRate}% win rate · ${alert.backtest.expectancyR >= 0 ? '+' : ''}${alert.backtest.expectancyR}R expectancy (${alert.timeframe} ${alert.pattern})`,
     `<b>Expires:</b> ${fmtExpiryUtc(alert.expiresAt)}`,
@@ -212,9 +213,7 @@ export class DeskTelegramBot {
     if (!alert) return { sent: false, reason: 'empty_alert' };
     const now = Date.now();
 
-    if (!force && this.config.mutedUntil > now) {
-      return { sent: false, reason: 'muted' };
-    }
+    const muted = this.config.mutedUntil > now;
 
     const cdKey = `${alert.asset}:${alert.direction}:${alert.type}`;
     const cdMs = (this.config.cooldownHours || 4) * 3600 * 1000;
@@ -227,6 +226,10 @@ export class DeskTelegramBot {
       alert.type === 'TRADE_ALERT'
         ? formatTradeAlertMessage(alert)
         : formatHeadsUpMessage(alert);
+    if (force) {
+      if (this.isConfigured()) await this.sendMessage('[TEST] ' + text);
+      return { sent: this.isConfigured(), test: true };
+    }
 
     const record = {
       ...alert,
@@ -240,6 +243,7 @@ export class DeskTelegramBot {
     this.alerts.unshift(record);
     if (this.alerts.length > 300) this.alerts.length = 300;
     await this._persistAlert(record);
+    if (muted) return {sent:false, reason:'muted', record};
 
     if (this.isConfigured()) {
       await this.sendMessage(text);
@@ -255,31 +259,13 @@ export class DeskTelegramBot {
     let updated = 0;
     for (const rec of this.alerts) {
       if (rec.type !== 'TRADE_ALERT' || rec.status !== 'open') continue;
-      const livePx = priceMap[rec.asset];
-      const expired = rec.expiresAt && nowTs >= Date.parse(rec.expiresAt);
-      const isLong = rec.direction === 'long';
-      const risk = Math.abs(rec.entry - rec.stop);
-
-      let newStatus = null;
-      let exitPrice = null;
-
-      if (livePx && livePx > 0) {
-        if ((isLong && livePx <= rec.stop) || (!isLong && livePx >= rec.stop)) {
-          newStatus = 'stopped_out';
-          exitPrice = rec.stop;
-        } else if ((isLong && livePx >= rec.target) || (!isLong && livePx <= rec.target)) {
-          newStatus = 'hit_target';
-          exitPrice = rec.target;
-        }
-      }
-      if (!newStatus && expired) {
-        newStatus = 'expired';
-        exitPrice = livePx && livePx > 0 ? livePx : rec.entry;
-      }
-
-      if (newStatus) {
-        const rawDiff = isLong ? exitPrice - rec.entry : rec.entry - exitPrice;
-        const resultR = risk > 0 ? Number((rawDiff / risk).toFixed(2)) : 0;
+      const value = priceMap[rec.asset];
+      const result = resolveSignal(rec, typeof value === 'number' ? {price:value} : value, nowTs);
+      if (result) {
+        const {status:newStatus, exitPrice} = result;
+        const risk = Math.abs(rec.entry - rec.stop);
+        const resultR = exitPrice == null || !risk ? null :
+          Number((((rec.direction === 'long' ? 1 : -1) * (exitPrice - rec.entry)) / risk).toFixed(2));
         rec.status = newStatus;
         rec.exitPrice = exitPrice;
         rec.resultR = resultR;
@@ -287,7 +273,7 @@ export class DeskTelegramBot {
         await this._persistAlert(rec);
         updated += 1;
 
-        if (this.isConfigured()) {
+        if (this.isConfigured() && !(this.config.mutedUntil > nowTs) && exitPrice != null) {
           const label =
             newStatus === 'hit_target'
               ? 'TARGET HIT'
@@ -295,7 +281,7 @@ export class DeskTelegramBot {
               ? 'STOPPED OUT'
               : 'EXPIRED';
           this.sendMessage(
-            `<b>[${label}] ${rec.asset} ${rec.direction.toUpperCase()}</b>\nExit: ${fmtPx(exitPrice)} (Entry ${fmtPx(rec.entry)}) · Result: <b>${resultR >= 0 ? '+' : ''}${resultR}R</b>`
+            `<b>[${label}] ${rec.asset} ${rec.direction.toUpperCase()}</b>\nExit: ${fmtPx(exitPrice)} (Entry ${fmtPx(rec.entry)}) · Gross result: <b>${resultR >= 0 ? '+' : ''}${resultR}R</b>`
           ).catch(() => {});
         }
       }
@@ -389,7 +375,7 @@ export class DeskTelegramBot {
       `<b>Moon Desk — Daily Summary (Last 24h)</b>`,
       `Trade Alerts: <b>${trades.length}</b>  |  Heads-Up Alerts: <b>${headsUp.length}</b>`,
       `Outcomes: <b>${wins}</b> Hit Target · <b>${losses}</b> Stopped Out · <b>${expired}</b> Expired`,
-      `Target Win Rate: <b>${winRate}</b>  |  Net R: <b>${netR >= 0 ? '+' : ''}${netR}R</b>`,
+      `Target Win Rate: <b>${winRate}</b>  |  Gross R: <b>${netR >= 0 ? '+' : ''}${netR}R</b>`,
     ].join('\n');
   }
 

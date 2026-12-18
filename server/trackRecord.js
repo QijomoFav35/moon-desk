@@ -1,3 +1,4 @@
+import { netMove, resolveSignal } from '../shared/risk.js';
 import { logStepFailure } from './safeError.js';
 
 const STORAGE_KEY = 'moon_desk_track_record_v1';
@@ -40,12 +41,14 @@ export class TrackRecordService {
             return_pct DOUBLE PRECISION
           )
         `);
+        await this.pgPool.query('ALTER TABLE setups_track_record ADD COLUMN IF NOT EXISTS evidence JSONB');
         const res = await this.pgPool.query(
           `SELECT * FROM setups_track_record ORDER BY created_at DESC LIMIT $1`,
           [MAX_RECORDS]
         );
         this.records = res.rows.map((r) => ({
           id: r.id,
+          evidence: r.evidence,
           asset: r.asset,
           direction: r.direction,
           confidence: r.confidence,
@@ -83,13 +86,13 @@ export class TrackRecordService {
       try {
         await this.pgPool.query(
           `INSERT INTO setups_track_record
-            (id, asset, direction, confidence, reason, entry, stop, target, expires_at, created_at, status, resolved_at, exit_price, return_pct)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            (id, asset, direction, confidence, reason, entry, stop, target, expires_at, created_at, status, resolved_at, exit_price, evidence, return_pct)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
            ON CONFLICT (id) DO UPDATE SET
              status = EXCLUDED.status,
              resolved_at = EXCLUDED.resolved_at,
              exit_price = EXCLUDED.exit_price,
-             return_pct = EXCLUDED.return_pct`,
+             evidence = EXCLUDED.evidence, return_pct = EXCLUDED.return_pct`,
           [
             rec.id,
             rec.asset,
@@ -104,6 +107,7 @@ export class TrackRecordService {
             rec.status,
             rec.resolvedAt,
             rec.exitPrice,
+            rec.evidence || null,
             rec.returnPct,
           ]
         );
@@ -119,10 +123,10 @@ export class TrackRecordService {
   }
 
   /**
-   * Records newly published directional setups (deduplicating active open setups per asset).
+   * Records newly published directional setups (deduplicating by signal ID).
    * Avoid warnings are not recorded as trade outcomes.
    */
-  async ingestSetups(setups) {
+  async ingestSetups(setups, assets = {}, opportunities = {}) {
     if (!Array.isArray(setups)) return;
     let changed = false;
 
@@ -130,14 +134,23 @@ export class TrackRecordService {
       if (!s || (s.direction !== 'long' && s.direction !== 'short')) continue;
       if (s.entry == null || s.stop == null || s.target == null || !s.expiresAt) continue;
 
-      // Skip if this exact ID already exists OR if there's already an open setup for this asset
-      const alreadyExists = this.records.some(
-        (r) => r.id === s.id || (r.asset === s.asset && r.status === 'open')
-      );
+      const alreadyExists = this.records.some(r => r.id === s.id);
       if (alreadyExists) continue;
 
       const rec = {
         id: s.id,
+        evidence: {
+          capturedAt: Date.now(), version: s.strategyVersion || 'legacy',
+          leverage: s.feeCheck?.safeMaxLeverage || null,
+          pattern: s.pattern, backtest: s.backtest, modules: s.signalsUsed,
+          gates: opportunities[s.asset]?.filterGates,
+          positioning: {openInterest:assets[s.asset]?.hyperliquid?.openInterestUsd,
+            long:assets[s.asset]?.hyperliquid?.sharpLongUsd,short:assets[s.asset]?.hyperliquid?.sharpShortUsd},
+          regime: assets[s.asset]?.structure?.htfBias4h,
+          sourceTs: assets[s.asset]?.priceSourceTs,
+          price: assets[s.asset]?.price, observedAt: assets[s.asset]?.priceObservedAt,
+          bars: assets[s.asset]?.candles?.slice(-60).map(b => ({...b})),
+        },
         asset: s.asset,
         direction: s.direction,
         confidence: s.confidence,
@@ -172,44 +185,17 @@ export class TrackRecordService {
 
     for (const rec of this.records) {
       if (rec.status !== 'open') continue;
-      const livePrice = assets?.[rec.asset]?.price;
-      const isExpired = now >= Date.parse(rec.expiresAt);
-
-      let newStatus = null;
-      let exitPrice = null;
-
-      if (livePrice && livePrice > 0) {
-        if (rec.direction === 'long') {
-          if (livePrice <= rec.stop) {
-            newStatus = 'stopped_out';
-            exitPrice = rec.stop;
-          } else if (livePrice >= rec.target) {
-            newStatus = 'hit_target';
-            exitPrice = rec.target;
-          }
-        } else if (rec.direction === 'short') {
-          if (livePrice >= rec.stop) {
-            newStatus = 'stopped_out';
-            exitPrice = rec.stop;
-          } else if (livePrice <= rec.target) {
-            newStatus = 'hit_target';
-            exitPrice = rec.target;
-          }
-        }
-      }
-
-      if (!newStatus && isExpired) {
-        newStatus = 'expired';
-        exitPrice = livePrice && livePrice > 0 ? Number(livePrice.toFixed(2)) : rec.entry;
-      }
-
-      if (newStatus) {
-        const rawRet = ((exitPrice - rec.entry) / rec.entry) * 100;
-        const signedRet = rec.direction === 'long' ? rawRet : -rawRet;
-        rec.status = newStatus;
+      const result = resolveSignal(rec, assets?.[rec.asset], now);
+      if (result) {
+        rec.status = result.status;
         rec.resolvedAt = new Date(now).toISOString();
-        rec.exitPrice = exitPrice;
-        rec.returnPct = Number(signedRet.toFixed(2));
+        rec.exitPrice = result.exitPrice;
+        const move = result.exitPrice == null ? null :
+          (rec.direction === 'long' ? 1 : -1) * (result.exitPrice - rec.entry) / rec.entry;
+        rec.returnPct = move == null ? null : Number((100 * move).toFixed(4));
+        const leverage = rec.evidence?.leverage;
+        rec.evidence = {...rec.evidence, source: result.source, ambiguous: result.ambiguous,
+          netPct: move == null || !leverage ? null : Number((100 * netMove(move, leverage)).toFixed(5))};
         await this._persistRecord(rec);
         updated += 1;
       }
@@ -224,7 +210,7 @@ export class TrackRecordService {
     const wins = this.records.filter((r) => r.status === 'hit_target').length;
     const losses = this.records.filter((r) => r.status === 'stopped_out').length;
     const expired = this.records.filter((r) => r.status === 'expired').length;
-    const closed = this.records.filter((r) => r.status !== 'open');
+    const closed = this.records.filter((r) => r.status !== 'open' && r.returnPct != null);
     const profitableClosed = closed.filter((r) => (r.returnPct ?? 0) > 0).length;
     const decided = wins + losses;
     const winRate = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : null;

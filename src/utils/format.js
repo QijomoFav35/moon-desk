@@ -3,8 +3,8 @@ export { estimateRoiFeePct, calculatePosition } from '../../shared/fees.js';
 export function fmtPrice(val) {
   if (val == null || Number.isNaN(val)) return '—';
   return `$${Number(val).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: Math.abs(val) < 5 ? 4 : 2,
+    maximumFractionDigits: Math.abs(val) < 5 ? 4 : 2,
   })}`;
 }
 

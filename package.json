@@ -12,7 +12,9 @@
     "client": "vite",
     "build": "vite build",
     "start": "node server/index.js",
-    "verify": "node scripts/verify-desk.mjs"
+    "verify": "node scripts/verify-desk.mjs",
+    "test": "node scripts/verify-risk.mjs && vite build --configLoader native --ssr src/App.jsx --outDir node_modules/.cache/desk && node scripts/verify-views.mjs",
+    "research": "node scripts/walk-forward.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

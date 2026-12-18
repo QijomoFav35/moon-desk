@@ -1,3 +1,4 @@
+import { Scanner } from './Terminal';
 import React, { useState } from 'react';
 import {
   ChevronDown,
@@ -6,12 +7,11 @@ import {
   Check,
   ShieldAlert,
   Flame,
-  Clock,
   Activity,
 } from 'lucide-react';
 import { fmtPrice } from '../utils/format';
 import {
-  calcPositionSizing,
+
   formatTimeRemaining,
   getExchangeLabel,
   getExchangeUrl,
@@ -54,7 +54,6 @@ export default function OpportunityFeed({
   upcomingEvents,
   upcomingCatalysts,
   catalystPulse,
-  stalkingSetups,
   benchmarks,
   optionsFlow,
   preMarketBrief,
@@ -65,6 +64,7 @@ export default function OpportunityFeed({
   stale,
   onEditPrefs,
   onOpenPro,
+  rows,
   onTrackTrade,
   onCloseMyTrade,
 }) {
@@ -82,10 +82,7 @@ export default function OpportunityFeed({
     (s) => !(s.reason || '').startsWith('US stock markets are ')
   );
 
-  const actionableAssets = new Set(actionable.map((a) => a.asset));
-  const visibleStalking = (stalkingSetups || []).filter(
-    (st) => followed.has(st.asset) && !actionableAssets.has(st.asset)
-  );
+  const visibleStalking = rows.filter(r=>r.status==='Forming');
   const visibleCatalysts = (upcomingCatalysts || []).filter((c) => followed.has(c.asset));
   const openMyTrades = (myTrades?.trades || []).filter((t) => t.status === 'open');
   const trackedSetupIds = new Set(openMyTrades.map((t) => t.setupId).filter(Boolean));
@@ -99,9 +96,7 @@ export default function OpportunityFeed({
   const unusualFlows = (catalystPulse?.unusualFlows || []).filter((f) => followed.has(f.asset));
 
   const exchangeLabel = getExchangeLabel(prefs.exchange);
-  const riskUsd = Math.round(
-    (Number(prefs.accountSize || 1000) * Number(prefs.riskPct || 1)) / 100
-  );
+  const riskUsd = (prefs.accountSize * prefs.riskPct / 100).toFixed(2);
 
   return (
     <div className="feed-container">
@@ -129,7 +124,7 @@ export default function OpportunityFeed({
       {stale && (
         <div className="guardrail-strip mono">
           <span>
-            Live data temporarily delayed — showing cached values while reconnecting.
+            Some feeds are delayed or unavailable. Check quote status by market.
           </span>
         </div>
       )}
@@ -205,9 +200,9 @@ export default function OpportunityFeed({
       {/* ZONE 1: ACTIONABLE TRADE SETUPS (Ready Now) */}
       <section className="play-section">
         <div className="play-section-head">
-          <h2>1. Ready to Trade Now</h2>
+          <h2>Confirmed setups</h2>
           <span className="play-section-sub">
-            Only confirmed setups with a real stop loss, target, and after-fee edge.
+            Published signals within the configured risk budget.
           </span>
         </div>
 
@@ -217,29 +212,14 @@ export default function OpportunityFeed({
             <p>Checking 4H/1H structure, deal news, options walls, and positioning.</p>
           </div>
         ) : actionable.length === 0 ? (
-          <div className="feed-empty-hero">
-            <h2>No confirmed play right now — stay patient</h2>
-            <p>
-              Nothing passes both chart confirmation and fee-adjusted risk checks right now.
-              Check <strong>Forming Next</strong> below for setups waiting on a trigger candle.
-            </p>
-          </div>
+          <p className="idle">No setups meet the entry and risk criteria.</p>
         ) : (
           <div className="feed-list">
             {actionable.map((s, idx) => {
               const isLong = s.direction === 'long';
               const isExpanded = expandedId === s.id;
-              const sizing = calcPositionSizing({
-                entry: s.entry,
-                stop: s.stop,
-                accountSize: prefs.accountSize,
-                riskPct: prefs.riskPct,
-              });
-              const estNetTargetUsd = s.feeCheck?.netRR
-                ? Math.round(riskUsd * s.feeCheck.netRR)
-                : sizing && s.entry > 0
-                ? Math.round(sizing.positionUsd * Math.abs((s.target - s.entry) / s.entry))
-                : 0;
+              const sizing = rows.find(r=>r.symbol===s.asset)?.plan;
+              const estNetTargetUsd = sizing?.netWinUsd;
               const assetObj = assets?.[s.asset];
               const oppObj = opportunities?.[s.asset];
               const setupTag = s.pattern || (s.signalsUsed?.[0]?.sources?.[0] || 'Confirmed Setup');
@@ -307,12 +287,12 @@ export default function OpportunityFeed({
                     <div className="play-sizing-bar mono">
                       <span>
                         Size: <strong>${sizing.positionUsd.toLocaleString()}</strong> · Risk{' '}
-                        <strong className="text-bear">-${riskUsd}</strong> → Net Target{' '}
+                    <strong className="text-bear">-${sizing.netLossUsd}</strong> → Net target{' '}
                         <strong className="text-bull">+${estNetTargetUsd}</strong>
                       </span>
                       {s.feeCheck && (
                         <span className="text-muted">
-                          Max {s.feeCheck.safeMaxLeverage}x · Net 1:{s.feeCheck.netRR} after fees
+                          Moon model · {sizing.leverage}× · Gross 1:{sizing.grossRR} · Net 1:{sizing.netRR}
                         </span>
                       )}
                     </div>
@@ -415,48 +395,9 @@ export default function OpportunityFeed({
         )}
       </section>
 
-      {/* ZONE 2: FORMING NEXT (Waiting for Confirmation — Do Not Enter Yet) */}
-      {visibleStalking.length > 0 && (
-        <section className="play-section">
-          <div className="play-section-head">
-            <h2>
-              <Clock size={16} style={{ verticalAlign: -2, marginRight: 6 }} />
-              2. Forming Next — Wait for Confirmation
-            </h2>
-            <span className="play-section-sub">
-              Real chart patterns spotted. Do NOT enter until the trigger candle closes.
-            </span>
-          </div>
-          <div className="stalk-grid">
-            {visibleStalking.map((st) => (
-              <article key={`stalk-${st.asset}-${st.pattern}`} className="stalk-card">
-                <div className="stalk-top">
-                  <div className="play-title-group">
-                    <span className="play-asset" style={{ fontSize: 16 }}>
-                      {st.asset}
-                    </span>
-                    <span
-                      className={`opp-dir-pill small ${st.direction === 'long' ? 'long' : 'short'}`}
-                    >
-                      Watch {st.direction === 'long' ? 'Long' : 'Short'}
-                    </span>
-                  </div>
-                  <span className="mono text-muted" style={{ fontSize: 11 }}>
-                    4H {st.htfBias4h} · 1H {st.htfBias1h}
-                  </span>
-                </div>
-                <div className="stalk-pattern">{st.pattern}</div>
-                <p className="stalk-desc">{st.confirmationRule}</p>
-                <div className="stalk-levels mono">
-                  <span>Stop {fmtPrice(st.stop)}</span>
-                  <span>Target {fmtPrice(st.target)}</span>
-                  <span>R:R 1:{st.rr}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
+      <section className="play-section"><div className="play-section-head">
+        <h2>Market scanner</h2><span className="play-section-sub">Moon fee model · checks are independent diagnostics · select for details</span>
+      </div><Scanner rows={rows} select={onOpenPro}/></section>
 
       {/* ZONE 3: ONE CLEAN TABBED MARKET INTEL CARD (Zero Stacked Clutter) */}
       <section className="play-section">
@@ -467,7 +408,7 @@ export default function OpportunityFeed({
               className={`intel-tab ${intelTab === 'catalysts' ? 'active' : ''}`}
               onClick={() => setIntelTab('catalysts')}
             >
-              <Flame size={13} /> Catalysts &amp; Deals ({Math.min(10, pulseItems.length)})
+              <Flame size={13} /> Catalysts &amp; Deals ({pulseItems.length})
             </button>
             <button
               type="button"
@@ -481,7 +422,7 @@ export default function OpportunityFeed({
               className={`intel-tab ${intelTab === 'avoid' ? 'active' : ''}`}
               onClick={() => setIntelTab('avoid')}
             >
-              <ShieldAlert size={13} /> Closed / Avoid ({warnings.length})
+              <ShieldAlert size={13} /> Restricted ({warnings.length})
             </button>
           </div>
 
@@ -525,7 +466,7 @@ export default function OpportunityFeed({
                     Loading live deal flow, macro announcements, and forum chatter...
                   </p>
                 ) : (
-                  pulseItems.slice(0, 10).map((item) => (
+                  pulseItems.map((item) => (
                     <a
                       key={item.id}
                       href={item.link}

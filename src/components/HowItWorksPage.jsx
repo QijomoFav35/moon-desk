@@ -32,11 +32,11 @@ export default function HowItWorksPage({ onBack, onOpenTrackRecord }) {
 
       <div className="feed-list" style={{ gap: 18 }}>
         <section className="opp-card">
-          <h3 style={{ fontSize: 16, fontWeight: 700 }}>1. One simple question</h3>
+          <h3 style={{ fontSize: 16, fontWeight: 700 }}>1. Decision rules</h3>
           <p className="opp-signal-reason" style={{ fontSize: 14.5, lineHeight: 1.6 }}>
-            Instead of making you read ten charts at once, Moon Desk checks independent market
-            signals in the background and tells you if there is a setup worth considering right
-            now — or if it is better to wait.
+            A confirmed setup requires an enabled chart pattern and aligned positioning or news.
+            Scanner checks are independent diagnostics. They are not probabilities.
+            The selected venue controls links. All sizing uses the Moon fee model.
           </p>
           <p className="opp-signal-reason" style={{ fontSize: 14.5, lineHeight: 1.6 }}>
             Every published <strong>Long</strong> or <strong>Short</strong> setup must have
@@ -47,7 +47,7 @@ export default function HowItWorksPage({ onBack, onOpenTrackRecord }) {
         </section>
 
         <section className="opp-card">
-          <h3 style={{ fontSize: 16, fontWeight: 700 }}>2. Signals we combine</h3>
+          <h3 style={{ fontSize: 16, fontWeight: 700 }}>2. Market diagnostics</h3>
           {loading ? (
             <div className="empty-state">Loading active signal modules...</div>
           ) : (
@@ -71,12 +71,9 @@ export default function HowItWorksPage({ onBack, onOpenTrackRecord }) {
         </section>
 
         <section className="opp-card">
-          <h3 style={{ fontSize: 16, fontWeight: 700 }}>3. Red &ldquo;Avoid&rdquo; warnings</h3>
+          <h3 style={{ fontSize: 16, fontWeight: 700 }}>3. Restricted markets</h3>
           <p className="opp-signal-reason" style={{ fontSize: 14.5, lineHeight: 1.6 }}>
-            Sometimes the best trade is no trade. When a stock market is closed, prices disagree
-            across exchanges, order-book walls are flashing and disappearing, or volume spikes
-            without moving price cleanly, Moon Desk shows a red <strong>Avoid</strong> card with
-            no trade levels.
+            Restrictions, stale data, opposing alerts or an invalid risk plan block confirmation. Inspect the decision panel for the reason.
           </p>
         </section>
 

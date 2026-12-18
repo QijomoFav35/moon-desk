@@ -1,3 +1,4 @@
+import { sizePlan } from '../shared/risk.js';
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -49,11 +50,17 @@ const optionsFlow = new OptionsFlowService();
 const catalystPulse = new CatalystPulseService();
 const v2Engine = new FourModuleOrchestrator({
   store,
+  getMarkets: () => hub.getSnapshot().assets,
+  canPublish: alert => {
+    const market = buildFullPayload();
+    return !market.conflicts.includes(alert.asset) &&
+      !market.setups.some(s => s.asset === alert.asset && s.direction !== alert.direction);
+  },
   getLivePrices: () => {
     const snap = hub.getSnapshot();
     const map = {};
     for (const [sym, a] of Object.entries(snap.assets || {})) {
-      if (a?.price) map[sym] = a.price;
+      if (a?.price && !a.stale) map[sym] = a.price;
     }
     return map;
   },
@@ -101,13 +108,19 @@ function buildFullPayload(wagerUsd = 100) {
   const avoidWarnings = legacySetups.filter((s) => s.direction === 'avoid');
 
   const v2OpenTrades = (v2Engine.bot.alerts || [])
-    .filter((a) => a.type === 'TRADE_ALERT' && a.status === 'open')
+    .filter(a => a.type === 'TRADE_ALERT' && a.status === 'open' && Date.parse(a.expiresAt) > snap.ts
+      && !a.reasons?.some(r => r.startsWith('[TEST')) && !trackRecord.records.some(r => r.id === a.id && r.status !== 'open'))
     .map((a) => {
       const driver = catalystPulse.getCatalystForAsset(a.asset, a.direction);
+      const market = assetsWithStructure[a.asset];
+      const plan = sizePlan(a, {accountSize: 1000, riskPct: 1});
+      if (!plan?.allowed || !market || market.stale || avoidWarnings.some(w => w.asset === a.asset)) return null;
       return {
         id: a.id,
         asset: a.asset,
         direction: a.direction,
+        strategyVersion: a.strategyVersion || 'legacy',
+        grossRR: plan.grossRR,
         confidence: 'high',
         pattern: `${a.pattern} (${a.timeframe})`,
         timeframe: a.timeframe,
@@ -125,21 +138,23 @@ function buildFullPayload(wagerUsd = 100) {
             a.direction === 'long'
               ? Number((a.entry * (1 - 1 / a.suggestedMaxLeverage)).toFixed(a.entry < 5 ? 4 : 2))
               : Number((a.entry * (1 + 1 / a.suggestedMaxLeverage)).toFixed(a.entry < 5 ? 4 : 2)),
-          netRR: a.rewardRisk,
+          netRR: plan.netRR,
         },
         backtest: a.backtest,
         catalystHeadline: driver || null,
         signalsUsed: (a.contributingModules || []).map((mod, idx) => ({
           signalId: mod,
           direction: a.direction,
-          score: 85,
+
           reason: a.reasons?.[idx] || a.reasons?.[0] || '',
           sources: [mod],
         })),
       };
-    });
+    }).filter(Boolean);
+  const confirmed = v2OpenTrades.filter(a => !v2OpenTrades.some(b => a.asset === b.asset && a.direction !== b.direction));
 
-  const setups = [...v2OpenTrades, ...avoidWarnings];
+  const conflicts = [...new Set(v2OpenTrades.filter(a => !confirmed.includes(a)).map(a => a.asset))];
+  const setups = [...confirmed, ...avoidWarnings];
   const upcomingCatalysts = collectAllCatalysts({
     assets: assetsWithStructure,
     benchmarks: snap.benchmarks,
@@ -148,6 +163,7 @@ function buildFullPayload(wagerUsd = 100) {
   });
   return {
     ts: snap.ts,
+    conflicts,
     stale: snap.stale,
     rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
@@ -444,9 +460,9 @@ setInterval(() => {
 // 24/7 server-side Telegram monitor, Track Record & Personal Trade evaluator
 setInterval(() => {
   const payload = buildFullPayload(100);
-  telegram.evaluateSetups(payload.setups, payload.assets);
+  // The strategy bot owns entry and outcome notifications.
   trackRecord
-    .ingestSetups(payload.setups)
+    .ingestSetups(payload.setups, payload.assets, payload.opportunities)
     .then(() => trackRecord.evaluateOpenSetups(payload.assets))
     .catch((err) => logStepFailure('TrackRecord', 'scheduled evaluation', err));
   myTrades

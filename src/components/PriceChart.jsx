@@ -36,9 +36,17 @@ const TF_OPTIONS = [
   { key: '1h', group: 0 },
 ];
 
-export default function PriceChart({ asset, opportunity, customSetup }) {
+export default function PriceChart({ asset, opportunity, customSetup, preview }) {
   const canvasRef = useRef(null);
   const [timeframe, setTimeframe] = useState('5m');
+  const [width,resize] = useState(0);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !window.ResizeObserver) return;
+    const observer = new ResizeObserver(([entry]) => resize(entry.contentRect.width));
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, []);
   const [hoverIdx, setHoverIdx] = useState(null);
 
   const candles = useMemo(() => {
@@ -61,7 +69,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
 
     const w = rect.width;
     const h = rect.height;
-    const pad = { top: 14, right: 86, bottom: 26, left: 8 };
+    const pad = { top: 14, right: 123, bottom: 26, left: 8 };
     const plotW = w - pad.left - pad.right;
     const volH = 44;
     const priceH = h - pad.top - pad.bottom - volH - 8;
@@ -79,7 +87,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       if (c.high > maxP) maxP = c.high;
     }
 
-    const setup = customSetup || opportunity?.setup;
+    const setup = customSetup;
     if (setup) {
       for (const lv of [setup.autoProfitPrice, setup.autoLossPrice]) {
         if (lv && lv > 0 && Math.abs(lv - asset.price) / asset.price < 0.05) {
@@ -123,19 +131,19 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       if (setup.autoProfitPrice >= minP && setup.autoProfitPrice <= maxP) {
         activeTags.push({
           rawY: yFor(setup.autoProfitPrice),
-          text: `TP ${fmtPrice(setup.autoProfitPrice)}`,
-          bg: '#089981',
+          text: `${preview?"SIM ":""}TP ${fmtPrice(setup.autoProfitPrice)}`,
+          bg: preview ? '#485975' : '#067561',
           fg: '#ffffff',
-          lineColor: '#089981',
+          lineColor: preview ? '#91a0b5' : '#38d6aa',
         });
       }
       if (setup.autoLossPrice >= minP && setup.autoLossPrice <= maxP) {
         activeTags.push({
           rawY: yFor(setup.autoLossPrice),
-          text: `SL ${fmtPrice(setup.autoLossPrice)}`,
-          bg: '#f23645',
+          text: `${preview?"SIM ":""}SL ${fmtPrice(setup.autoLossPrice)}`,
+          bg: preview ? '#485975' : '#ba303d',
           fg: '#ffffff',
-          lineColor: '#f23645',
+          lineColor: preview ? '#91a0b5' : '#ff7380',
         });
       }
     }
@@ -148,8 +156,8 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
     // Gridlines (skip grey text label if it would collide with a priority tag)
     ctx.strokeStyle = 'rgba(32, 36, 44, 0.8)';
     ctx.lineWidth = 1;
-    ctx.font = '10.5px "IBM Plex Mono", monospace';
-    ctx.fillStyle = '#5c6370';
+    ctx.font = '11px "IBM Plex Mono", monospace';
+    ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--ink-muted');
     ctx.textAlign = 'left';
 
     const gridSteps = 4;
@@ -184,10 +192,13 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
     });
 
     // Candles
+    const styles = getComputedStyle(canvas);
+    const upColor = styles.getPropertyValue('--bull').trim();
+    const downColor = styles.getPropertyValue('--bear').trim();
     candles.forEach((c, i) => {
       const cx = pad.left + i * xStep + xStep / 2;
       const isUp = c.close >= c.open;
-      const color = isUp ? '#089981' : '#f23645';
+      const color = isUp ? upColor : downColor;
       const yHigh = yFor(c.high);
       const yLow = yFor(c.low);
       const yOpen = yFor(c.open);
@@ -254,7 +265,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         ctx.lineTo(w - pad.right, yO);
         ctx.stroke();
         ctx.fillStyle = '#e5a93b';
-        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.font = '11px "IBM Plex Mono", monospace';
         ctx.fillText(orbLbl, pad.left + 4, yO - 3);
         ctx.restore();
       }
@@ -274,7 +285,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         ctx.fillStyle = isBull ? 'rgba(8, 153, 129, 0.14)' : 'rgba(242, 54, 69, 0.14)';
         ctx.fillRect(pad.left, yTop, plotW, Math.max(3, yBot - yTop));
         ctx.fillStyle = isBull ? '#089981' : '#f23645';
-        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.font = '11px "IBM Plex Mono", monospace';
         ctx.fillText(isBull ? 'Bull FVG' : 'Bear FVG', pad.left + 4, yTop + 10);
         ctx.restore();
       }
@@ -298,7 +309,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         ctx.lineTo(w - pad.right, yL);
         ctx.stroke();
         ctx.fillStyle = color;
-        ctx.font = '9px "IBM Plex Mono", monospace';
+        ctx.font = '11px "IBM Plex Mono", monospace';
         ctx.fillText(`${lbl} $${lvl}`, pad.left + 58, yL - 3);
         ctx.restore();
       }
@@ -308,7 +319,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
     for (const tag of activeTags) {
       if (tag.lineColor) {
         ctx.save();
-        ctx.setLineDash([4, 4]);
+        ctx.setLineDash(preview ? [4, 4] : []);
         ctx.strokeStyle = tag.lineColor;
         ctx.lineWidth = 1.1;
         ctx.beginPath();
@@ -320,19 +331,19 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.fillStyle = tag.bg;
       ctx.fillRect(w - pad.right + 2, tag.y - 8, pad.right - 4, 16);
       ctx.fillStyle = tag.fg;
-      ctx.font = '600 9.5px "IBM Plex Mono", monospace';
-      ctx.fillText(tag.text, w - pad.right + 5, tag.y + 3);
+      ctx.font = '600 11px "IBM Plex Mono", monospace';
+      ctx.fillText(tag.text, w - pad.right + 5, tag.y + 3, pad.right - 9);
     }
 
     // X-axis timestamps (5 evenly spaced)
-    ctx.fillStyle = '#5c6370';
-    ctx.font = '10px "IBM Plex Mono", monospace';
+    ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--ink-muted');
+    ctx.font = '11px "IBM Plex Mono", monospace';
     ctx.textAlign = 'center';
-    const xLabelCount = Math.min(5, candles.length);
+    const xLabelCount = Math.min(Math.max(2,Math.floor(plotW/76)),5,candles.length);
     for (let i = 0; i < xLabelCount; i++) {
       const idx = Math.floor((i * (candles.length - 1)) / Math.max(1, xLabelCount - 1));
       const cx = pad.left + idx * xStep + xStep / 2;
-      ctx.fillText(fmtShortTime(candles[idx].ts), cx, h - 7);
+      ctx.fillText(fmtShortTime(candles[idx].ts), Math.max(cx,34), h - 7);
     }
 
     // Hover crosshair
@@ -352,14 +363,14 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
       ctx.stroke();
       ctx.restore();
     }
-  }, [asset, candles, opportunity, customSetup, hoverIdx]);
+  }, [asset, candles, opportunity, customSetup, preview, hoverIdx, width]);
 
   const handleMouseMove = (e) => {
     const canvas = canvasRef.current;
     if (!canvas || !candles.length) return;
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left - 8;
-    const plotW = rect.width - 94;
+    const plotW = rect.width - 131;
     if (x < 0 || x > plotW) {
       setHoverIdx(null);
       return;
@@ -395,14 +406,14 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
             ))}
           </div>
         </div>
-        <div className="mono" style={{ fontSize: 19, fontWeight: 700 }}>
+        <div className="mono" style={{ fontSize: 24, fontWeight: 500 }}>
           {fmtPrice(asset.price)}{' '}
           <span
             style={{ fontSize: 12.5 }}
             className={asset.changePct >= 0 ? 'text-bull' : 'text-bear'}
           >
-            {asset.changePct >= 0 ? '+' : ''}
-            {asset.changePct.toFixed(2)}%
+            {asset.price && asset.changePct >= 0 ? '+' : ''}
+            {asset.price ? asset.changePct.toFixed(2)+'%' : '—'}
           </span>
         </div>
       </div>
@@ -445,12 +456,7 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
         <span className="legend-item">
           <span className="legend-swatch" style={{ background: '#7e8794' }} /> VWAP
         </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#089981' }} /> Auto Profit
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#f23645' }} /> Auto Loss
-        </span>
+        {customSetup && <span className="legend-item">{preview?'Scenario · ':''}Take profit / Stop loss</span>}
       </div>
 
       <div className="metrics-row">
