@@ -42,6 +42,12 @@ export default function OpportunityFeed({
   const visible = (setups || []).filter((s) => followed.has(s.asset));
   const actionable = visible.filter((s) => s.direction === 'long' || s.direction === 'short');
   const warnings = visible.filter((s) => s.direction === 'avoid');
+  const closedMarketWarnings = warnings.filter((s) =>
+    (s.reason || '').startsWith('US stock markets are ')
+  );
+  const otherWarnings = warnings.filter(
+    (s) => !(s.reason || '').startsWith('US stock markets are ')
+  );
   const openMyTrades = (myTrades?.trades || []).filter((t) => t.status === 'open');
   const trackedSetupIds = new Set(openMyTrades.map((t) => t.setupId).filter(Boolean));
   const nearEvents = (upcomingEvents || []).filter(
@@ -55,8 +61,14 @@ export default function OpportunityFeed({
       {/* Compact preference strip showing active coin filter & sizing */}
       <div className="prefs-summary-bar mono">
         <span>
-          Following <strong>{(prefs.assets || []).join(', ')}</strong> · {prefs.riskPct}% risk on $
-          {Number(prefs.accountSize || 1000).toLocaleString()} · {exchangeLabel}
+          Following{' '}
+          <strong>
+            {(prefs.assets || []).length > 6
+              ? `${prefs.assets.length} markets`
+              : (prefs.assets || []).join(', ')}
+          </strong>{' '}
+          · {prefs.riskPct}% risk on ${Number(prefs.accountSize || 1000).toLocaleString()} ·{' '}
+          {exchangeLabel}
         </span>
         {onEditPrefs && (
           <button type="button" className="btn-sm" onClick={onEditPrefs}>
@@ -259,20 +271,25 @@ export default function OpportunityFeed({
                 </div>
 
                 {sizing && (() => {
-                  const targetMovePct =
-                    s.entry > 0 ? Math.abs((s.target - s.entry) / s.entry) : 0;
-                  const estTargetUsd = Math.round(sizing.positionUsd * targetMovePct);
                   const estRiskUsd = Math.round(
                     (Number(prefs.accountSize || 1000) * Number(prefs.riskPct || 1)) / 100
                   );
+                  const targetMovePct =
+                    s.entry > 0 ? Math.abs((s.target - s.entry) / s.entry) : 0;
+                  const estNetTargetUsd = s.feeCheck?.netRR
+                    ? Math.round(estRiskUsd * s.feeCheck.netRR)
+                    : Math.round(sizing.positionUsd * targetMovePct);
                   return (
                     <div className="opp-sizing">
                       Risking <strong>{prefs.riskPct}%</strong> (<strong>-${estRiskUsd}</strong>) of{' '}
                       <strong>${Number(prefs.accountSize).toLocaleString()}</strong> →{' '}
                       {isLong ? 'buy' : 'short'}{' '}
                       <strong>${sizing.positionUsd.toLocaleString()} worth</strong>{' '}
-                      {estTargetUsd > 0 && (
-                        <span className="text-bull mono">(Est. target +${estTargetUsd})</span>
+                      {estNetTargetUsd > 0 && (
+                        <span className="text-bull mono">
+                          (Est. net target +${estNetTargetUsd}
+                          {s.feeCheck?.netRR ? ' after fees' : ''})
+                        </span>
                       )}
                     </div>
                   );
@@ -407,12 +424,69 @@ export default function OpportunityFeed({
         </div>
       )}
 
-      {/* Avoid Warnings (Red, no trade levels) */}
+      {/* Avoid Warnings (Red, no trade levels — group closed US stocks into one compact card) */}
       {warnings.length > 0 && (
         <div className="feed-warnings">
           <div className="feed-section-label">Markets to avoid right now</div>
           <div className="feed-list">
-            {warnings.map((s) => {
+            {closedMarketWarnings.length > 1 && (() => {
+              const first = closedMarketWarnings[0];
+              const isExpanded = expandedId === 'closed-us-stocks';
+              return (
+                <article key="closed-us-stocks" className="opp-card opp-avoid">
+                  <div className="opp-card-top">
+                    <div className="opp-asset-row">
+                      <span className="opp-asset">
+                        {closedMarketWarnings.map((w) => w.asset).join(' · ')}
+                      </span>
+                      <span className="opp-dir-pill short">Avoid</span>
+                    </div>
+                    <span className="mono opp-expiry-inline">
+                      {formatTimeRemaining(first.expiresAt, nowMs)}
+                    </span>
+                  </div>
+
+                  <p className="opp-reason">{first.reason}</p>
+
+                  <div className="opp-actions">
+                    <button
+                      type="button"
+                      className="opp-btn-secondary"
+                      onClick={() =>
+                        setExpandedId(isExpanded ? null : 'closed-us-stocks')
+                      }
+                    >
+                      Details ({closedMarketWarnings.length} stocks)
+                      {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                    </button>
+                  </div>
+
+                  {isExpanded && (
+                    <div className="opp-why-drawer">
+                      <div className="opp-signals-list">
+                        {closedMarketWarnings.map((w) => (
+                          <div className="opp-signal-row" key={w.id}>
+                            <div className="opp-signal-head">
+                              <strong>{w.asset}</strong>
+                              <span className="opp-signal-src">
+                                {assets?.[w.asset]?.price ? fmtPrice(assets[w.asset].price) : '—'}
+                              </span>
+                            </div>
+                            <p className="opp-signal-reason">
+                              {(w.signalsUsed || [])
+                                .filter((sig) => sig.signalId !== 'macro_guard')
+                                .map((sig) => `${sig.direction.toUpperCase()} (${sig.score}/100): ${sig.reason}`)
+                                .join(' · ') || w.reason}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </article>
+              );
+            })()}
+            {(closedMarketWarnings.length === 1 ? [...closedMarketWarnings, ...otherWarnings] : otherWarnings).map((s) => {
               const isExpanded = expandedId === s.id;
               const assetObj = assets?.[s.asset];
               const oppObj = opportunities?.[s.asset];

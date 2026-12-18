@@ -279,10 +279,9 @@ export function buildAllSetups(assets, benchmarks, dailyBenchmarks, eventGuard) 
       if (expired || hitStop || hitTarget) {
         pinnedSetups.delete(sym);
       } else {
-        // Keep pinned setup stable; refresh its live signalsUsed if fresh agrees in direction
+        // Keep pinned setup & confidence stable; refresh live signalsUsed for Why? drawer
         if (fresh && fresh.direction === existing.direction) {
           existing.signalsUsed = fresh.signalsUsed;
-          existing.confidence = fresh.confidence;
         }
         list.push(existing);
         continue;

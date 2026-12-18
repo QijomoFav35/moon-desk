@@ -321,37 +321,41 @@ export class TrendsEngine {
         }
         if (smallGaps >= 6) {
           const hitRate = Math.round((smallFills / smallGaps) * 100);
-          trends.push({
-            id: `${sym}-small-gap-fill`,
-            asset: sym,
-            category: 'Overnight Gaps',
-            direction: 'neutral',
-            activeNow: false,
-            hitRate,
-            hits: smallFills,
-            sampleSize: smallGaps,
-            avgMovePct: null,
-            windowLabel: `Last ${daily.length} sessions`,
-            headline: `Small overnight gaps (0.4%–1.3%) on ${sym} filled back to yesterday's close ${hitRate}% of the time (${smallFills} of ${smallGaps}).`,
-            detail: `Avoid chasing tiny morning gaps — wait for a pullback or fade back to prior close.`,
-          });
+          if (hitRate >= 56) {
+            trends.push({
+              id: `${sym}-small-gap-fill`,
+              asset: sym,
+              category: 'Overnight Gaps',
+              direction: 'neutral',
+              activeNow: false,
+              hitRate,
+              hits: smallFills,
+              sampleSize: smallGaps,
+              avgMovePct: null,
+              windowLabel: `Last ${daily.length} sessions`,
+              headline: `Small overnight gaps (0.4%–1.3%) on ${sym} filled back to yesterday's close ${hitRate}% of the time (${smallFills} of ${smallGaps}).`,
+              detail: `Avoid chasing tiny morning gaps — wait for a pullback or fade back to prior close.`,
+            });
+          }
         }
         if (bigGaps >= 6) {
           const hitRate = Math.round((bigRuns / bigGaps) * 100);
-          trends.push({
-            id: `${sym}-big-gap-run`,
-            asset: sym,
-            category: 'Overnight Gaps',
-            direction: 'long',
-            activeNow: Math.abs(live.changePct ?? 0) >= 1.5,
-            hitRate,
-            hits: bigRuns,
-            sampleSize: bigGaps,
-            avgMovePct: null,
-            windowLabel: `Last ${daily.length} sessions`,
-            headline: `Large overnight gaps (>=1.5%) on ${sym} kept running in the gap direction ${hitRate}% of the time (${bigRuns} of ${bigGaps}).`,
-            detail: `Big catalyst gaps tend to follow through after the 9:30 AM ET open rather than filling.`,
-          });
+          if (hitRate >= 56) {
+            trends.push({
+              id: `${sym}-big-gap-run`,
+              asset: sym,
+              category: 'Overnight Gaps',
+              direction: 'long',
+              activeNow: Math.abs(live.changePct ?? 0) >= 1.5,
+              hitRate,
+              hits: bigRuns,
+              sampleSize: bigGaps,
+              avgMovePct: null,
+              windowLabel: `Last ${daily.length} sessions`,
+              headline: `Large overnight gaps (>=1.5%) on ${sym} kept running in the gap direction ${hitRate}% of the time (${bigRuns} of ${bigGaps}).`,
+              detail: `Big catalyst gaps tend to follow through after the 9:30 AM ET open rather than filling.`,
+            });
+          }
         }
       }
 

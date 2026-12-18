@@ -63,15 +63,19 @@ export class PreMarketBriefService {
         }
       }
 
+      const totalSharps = (hl?.sharpLongCount || 0) + (hl?.sharpShortCount || 0);
+      const hasBreadth = totalSharps >= 5 || Math.abs(sharpNetUsd) >= 1500000;
       const sharpSide =
-        sharpLeanPct >= 18
+        !hasBreadth
+          ? 'NEUTRAL'
+          : sharpLeanPct >= 18
           ? 'LONG'
           : sharpLeanPct <= -18
           ? 'SHORT'
           : 'NEUTRAL';
 
       const convictionScore =
-        Math.abs(sharpLeanPct) * 0.8 +
+        (hasBreadth ? Math.abs(sharpLeanPct) * 0.8 : 0) +
         Math.min(40, Math.abs(sharpDelta4hUsd) / 250000) +
         (modelVote &&
         ((modelVote.direction === 'long' && sharpSide === 'LONG') ||

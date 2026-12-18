@@ -15,6 +15,7 @@ import TrendsPage from './components/TrendsPage';
 import OpportunityFeed from './components/OpportunityFeed';
 import OnboardingModal from './components/OnboardingModal';
 import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
+import { getExchangeLabel } from './utils/exchanges';
 import {
   fireBrowserNotification,
   playDeskChime,
@@ -750,8 +751,11 @@ export default function App() {
             setShowPrefsModal(false);
             setReceipt({
               title: 'Preferences Saved',
-              summary: `Following ${next.assets.join(', ')}`,
-              detail: `${next.riskPct}% risk on $${Number(next.accountSize).toLocaleString()} · ${next.exchange}`,
+              summary:
+                next.assets.length > 6
+                  ? `Following ${next.assets.length} markets`
+                  : `Following ${next.assets.join(', ')}`,
+              detail: `${next.riskPct}% risk on $${Number(next.accountSize).toLocaleString()} · ${getExchangeLabel(next.exchange)}`,
             });
           }}
         />
