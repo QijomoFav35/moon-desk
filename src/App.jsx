@@ -521,6 +521,7 @@ export default function App() {
             opportunities={snapshot?.opportunities}
             upcomingEvents={snapshot?.upcomingEvents || []}
             upcomingCatalysts={snapshot?.upcomingCatalysts || []}
+            catalystPulse={snapshot?.catalystPulse || null}
             stalkingSetups={snapshot?.stalkingSetups || []}
             benchmarks={snapshot?.benchmarks || null}
             optionsFlow={snapshot?.optionsFlow || null}

@@ -16,6 +16,7 @@ import { EventGuardService } from './eventGuard.js';
 import { PreMarketBriefService } from './preMarketBrief.js';
 import { PersonalTradeTracker } from './myTrades.js';
 import { OptionsFlowService } from './optionsFlow.js';
+import { CatalystPulseService } from './catalystPulse.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
 import { calculatePosition } from '../shared/fees.js';
@@ -44,6 +45,7 @@ const eventGuard = new EventGuardService();
 const preMarketBrief = new PreMarketBriefService(store);
 const myTrades = new PersonalTradeTracker(store);
 const optionsFlow = new OptionsFlowService();
+const catalystPulse = new CatalystPulseService();
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -79,7 +81,10 @@ function buildFullPayload(wagerUsd = 100) {
     eventGuard,
     snap.globalSentiment,
     liveOptions
-  );
+  ).map((s) => {
+    const driver = catalystPulse.getCatalystForAsset(s.asset);
+    return driver ? { ...s, catalystHeadline: driver } : s;
+  });
   const upcomingCatalysts = collectAllCatalysts({
     assets: assetsWithStructure,
     benchmarks: snap.benchmarks,
@@ -96,6 +101,7 @@ function buildFullPayload(wagerUsd = 100) {
     marketRadar: radar.getLatest(),
     upcomingEvents: eventGuard.getUpcomingEvents(),
     upcomingCatalysts,
+    catalystPulse: catalystPulse.getLiveIntelligence(assetsWithStructure, liveOptions),
     stalkingSetups,
     optionsFlow: liveOptions,
     preMarketBrief: preMarketBrief.getLatest(snap),
@@ -149,6 +155,11 @@ app.get('/api/patterns', (_req, res) => {
     patterns[sym] = analyzeChartStructure(data);
   }
   res.json({ updatedAt: snap.ts, patterns });
+});
+
+app.get('/api/catalyst-pulse', (_req, res) => {
+  const snap = hub.getSnapshot();
+  res.json(catalystPulse.getLiveIntelligence(snap.assets, optionsFlow.getAll()));
 });
 
 app.get('/api/premarket-brief', (_req, res) => {
@@ -365,6 +376,7 @@ myTrades.init().catch((err) => {
 
 eventGuard.start();
 optionsFlow.start();
+catalystPulse.start();
 
 hub.start().catch((err) => {
   console.error('[FeedHub] Startup error:', err.message);
