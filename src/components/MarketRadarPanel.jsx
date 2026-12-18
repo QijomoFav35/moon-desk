@@ -42,7 +42,7 @@ export default function MarketRadarPanel({
           <span className="section-sub">
             {marketRadar?.scannedAt
               ? `Auto-scans every 10m · Last ${fmtTime(marketRadar.scannedAt)}`
-              : 'Auto-scans all 5 markets every 10m'}
+              : 'Auto-scans all markets every 10m'}
           </span>
           <button
             type="button"
@@ -55,7 +55,7 @@ export default function MarketRadarPanel({
               className={scanning ? 'spin' : ''}
               style={{ marginRight: 5, verticalAlign: -1 }}
             />
-            {scanning ? 'Scanning...' : 'Scan All 5'}
+            {scanning ? 'Scanning...' : 'Scan All Markets'}
           </button>
         </div>
       </div>
@@ -74,8 +74,8 @@ export default function MarketRadarPanel({
         </div>
       ) : !r ? (
         <div className="empty-state" style={{ padding: '6px 0' }}>
-          First automated 5-market scan runs ~35s after server boot — or click &ldquo;Scan
-          All 5&rdquo; now.
+          First automated cross-market scan runs ~35s after server boot — or click &ldquo;Scan
+          All Markets&rdquo; now.
         </div>
       ) : (
         <div className="radar-body">

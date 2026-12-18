@@ -339,7 +339,7 @@ function Research({ performance, bps }) {
           />
           {funnel.rejections?.length > 0 && (
             <div style={{ marginTop: 8 }}>
-              {funnel.rejections.slice(0, 6).map((rej, idx) => (
+              {funnel.rejections.map((rej, idx) => (
                 <p key={rej.asset + idx} className="mono" style={{ fontSize: 12 }}>
                   <strong>{rej.asset}</strong> · {rej.reason}
                 </p>
@@ -509,7 +509,7 @@ export default function Terminal({
   const cleanQuery = query.replace(/^\/+/, '').trim().toUpperCase();
   const match = rows.filter((r) => r.symbol.includes(cleanQuery));
   const panes = {
-    Scanner: <Scanner rows={rows} select={choose} />,
+    Scanner: <Scanner rows={rows} select={choose} selected={symbol} />,
     Positioning: <SharpFlowPanel asset={asset} opportunity={opp} />,
     Depth: <WhaleAndBook asset={asset} opportunity={opp} />,
     News: <NewsFeed asset={asset} />,
@@ -623,22 +623,37 @@ export default function Terminal({
               Save layout
             </button>
             {Object.entries(prefs.layouts || {}).map(([name, layout]) => (
-              <button
-                key={name}
-                onClick={() => {
-                  set({
-                    rail: layout.rail,
-                    detail: layout.detail,
-                    compact: layout.compact,
-                    linked: layout.linked,
-                  });
-                  choose(layout.symbol);
-                  show(layout.tab);
-                  set({ tab: layout.tab });
-                }}
-              >
-                {name}
-              </button>
+              <div key={name} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    set({
+                      rail: layout.rail,
+                      detail: layout.detail,
+                      compact: layout.compact,
+                      linked: layout.linked,
+                    });
+                    choose(layout.symbol);
+                    show(layout.tab);
+                    set({ tab: layout.tab });
+                  }}
+                >
+                  {name}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Delete layout ${name}`}
+                  title="Delete layout"
+                  onClick={() => {
+                    const next = { ...(prefs.layouts || {}) };
+                    delete next[name];
+                    set({ layouts: next });
+                  }}
+                >
+                  ×
+                </button>
+              </div>
             ))}
             <button
               onClick={() =>
@@ -993,7 +1008,6 @@ export default function Terminal({
                   <h3>Inverse-Volatility Portfolio Weights</h3>
                   <p className="mono" style={{ fontSize: 12 }}>
                     {invWeights
-                      .slice(0, 8)
                       .map((w) => `${w.symbol} ${w.weightPct}%`)
                       .join(' · ')}
                   </p>

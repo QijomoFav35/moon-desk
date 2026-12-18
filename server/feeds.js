@@ -594,7 +594,7 @@ export class MarketFeedHub {
       asset.low24h = parseFloat(d.lowPrice);
       asset.volume24h = Math.round(parseFloat(d.quoteVolume));
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', `fetchBinance24h(${targetSymbol})`, err);
     }
   }
 
@@ -773,6 +773,7 @@ export class MarketFeedHub {
           ? meta.regularMarketPrice ?? lastBarClose ?? asset.price
           : lastBarClose ?? hlData?.oraclePx ?? meta.regularMarketPrice ?? asset.price;
 
+      let usedHlOracle = false;
       if (
         (targetSymbol === 'XAU/USD' || targetSymbol === 'XAG/USD') &&
         hlData?.oraclePx > 0 &&
@@ -790,15 +791,19 @@ export class MarketFeedHub {
             close: Number((c.close - futuresBasis).toFixed(2)),
           }));
           livePrice = Number(hlData.oraclePx.toFixed(2));
+          usedHlOracle = true;
         }
       }
 
       if (livePrice > 0 && (lastBarClose || meta.regularMarketPrice || hlData?.oraclePx)) {
         asset.price = livePrice;
         asset.priceReceivedAt = Date.now();
-        asset.priceObservedAt = asset.marketState === 'REGULAR' && meta.regularMarketTime
-          ? meta.regularMarketTime * 1000
-          : Math.min(Date.now() + (this.clockOffsetMs || 0), (asset.candles.at(-1)?.ts || 0) + 300000);
+        asset.priceObservedAt =
+          usedHlOracle && hlData?.updatedAt
+            ? hlData.updatedAt
+            : asset.marketState === 'REGULAR' && meta.regularMarketTime
+            ? meta.regularMarketTime * 1000
+            : Math.min(Date.now() + (this.clockOffsetMs || 0), (asset.candles.at(-1)?.ts || 0) + 300000);
       }
       asset.prevClose = prevClose;
       asset.changePct =
@@ -919,7 +924,7 @@ export class MarketFeedHub {
         volume: parseFloat(r[5]),
       }));
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', `fetchCrypto1h(${targetSymbol})`, err);
     }
   }
 
@@ -948,7 +953,7 @@ export class MarketFeedHub {
         this.assets[targetSymbol].candles1h = bars.slice(-48);
       }
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', `fetchYahoo1h(${targetSymbol})`, err);
     }
   }
 
@@ -1010,7 +1015,7 @@ export class MarketFeedHub {
         this.assets[targetSymbol].news = items;
       }
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', `fetchGoogleRssNews(${targetSymbol})`, err);
     }
   }
 
@@ -1034,7 +1039,7 @@ export class MarketFeedHub {
         this.assets[targetSymbol].news = items;
       }
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', `fetchYahooNews(${targetSymbol})`, err);
     }
   }
 
@@ -1165,7 +1170,7 @@ export class MarketFeedHub {
         };
       }
     } catch (err) {
-      logStepFailure('FeedHub', `fetchBenchmark(${key})`, err);
+      logStepFailure('FeedHub', 'fetchFearGreed', err);
     }
   }
 

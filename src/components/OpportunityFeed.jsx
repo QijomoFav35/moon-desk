@@ -471,7 +471,7 @@ export default function OpportunityFeed({
                   const filteredPulse = pulseItems.filter(
                     (it) => catAssetFilter === 'ALL' || (it.assets || []).includes(catAssetFilter)
                   );
-                  const shown = showAllCats ? filteredPulse.slice(0, 12) : filteredPulse.slice(0, 5);
+                  const shown = showAllCats ? filteredPulse : filteredPulse.slice(0, 5);
                   return (
                     <>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

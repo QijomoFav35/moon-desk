@@ -22,6 +22,7 @@ const TF_OPTIONS = [
 
 export default function PriceChart({ asset, opportunity, customSetup, preview, linked = false }) {
   const canvasRef = useRef(null);
+  const wrapRef = useRef(null);
   const [timeframe, setTimeframe] = useState('5m');
   const [width, resize] = useState(0);
   const [visibleCount, setVisibleCount] = useState(48);
@@ -379,16 +380,28 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
     }
   }, [asset, candles, opportunity, customSetup, preview, hoverIdx, width, yScalePad, showEma, showVwap, showStructure]);
 
-  const handleWheel = (e) => {
-    if (!allCandles.length) return;
-    e.preventDefault();
-    if (e.shiftKey) {
-      setYScalePad((p) => Math.max(0.02, Math.min(0.45, Number((p + (e.deltaY > 0 ? 0.03 : -0.03)).toFixed(2)))));
-      return;
-    }
-    const delta = e.deltaY > 0 ? 6 : -6;
-    setVisibleCount((c) => Math.max(15, Math.min(Math.max(48, allCandles.length), c + delta)));
-  };
+  const allCandlesLenRef = useRef(0);
+  allCandlesLenRef.current = allCandles.length;
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      const total = allCandlesLenRef.current;
+      if (!total) return;
+      e.preventDefault();
+      if (e.shiftKey) {
+        setYScalePad((p) =>
+          Math.max(0.02, Math.min(0.45, Number((p + (e.deltaY > 0 ? 0.03 : -0.03)).toFixed(2))))
+        );
+        return;
+      }
+      const delta = e.deltaY > 0 ? 6 : -6;
+      setVisibleCount((c) => Math.max(15, Math.min(Math.max(48, total), c + delta)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const handleMouseDown = (e) => {
     dragRef.current = { active: true, startX: e.clientX, startPan: panOffset };
@@ -506,9 +519,9 @@ export default function PriceChart({ asset, opportunity, customSetup, preview, l
       </div>
 
       <div
+        ref={wrapRef}
         className="chart-canvas-wrap"
         style={{ cursor: dragRef.current.active ? 'grabbing' : 'crosshair' }}
-        onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
         onMouseMove={handleMouseMove}

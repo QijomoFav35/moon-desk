@@ -307,6 +307,10 @@ body {
   border-top: 1px solid var(--border);
   cursor: pointer;
 }
+.scanner th:last-child,
+.scanner td:last-child {
+  padding-right: 16px;
+}
 .scanner :is(th, td):first-child {
   text-align: left;
   position: sticky;

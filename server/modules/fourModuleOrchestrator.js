@@ -173,7 +173,7 @@ export class FourModuleOrchestrator {
               : anyRawChart.length === 0
               ? 'No confirmed 1h/2h/4h chart pattern on latest closed bar'
               : qualifiedCharts.length === 0
-              ? 'Pattern detected, but not in positive OOS enabledSetups.json'
+              ? 'Pattern detected, but not in positive out-of-sample strategy set'
               : !hasConfluence
               ? 'Confirmed chart setup waiting for aligned whale cluster or importance>=4 news'
               : eventRisk
