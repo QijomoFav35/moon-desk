@@ -64,6 +64,10 @@ export class MarketFeedHub {
     this.benchmarks = {
       QQQ: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
       DXY: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+      US10Y: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+      VIX: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+      SMH: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
+      ETH_BTC: { price: null, changePct: 0, ret15m: 0, ret1h: 0, trend: 'NEUTRAL' },
     };
     this.dailyBenchmarks = { QQQ: [], SPY: [], VIX: [] };
     this.cryptoProvider = 'binance';
@@ -1001,7 +1005,30 @@ export class MarketFeedHub {
     await Promise.allSettled([
       this._fetchBenchmark('QQQ', 'QQQ'),
       this._fetchBenchmark('DX-Y.NYB', 'DXY'),
+      this._fetchBenchmark('^TNX', 'US10Y'),
+      this._fetchBenchmark('^VIX', 'VIX'),
+      this._fetchBenchmark('SMH', 'SMH'),
     ]);
+    this._computeEthBtcBenchmark();
+  }
+
+  _computeEthBtcBenchmark() {
+    const eth = this.assets.ETH;
+    const btc = this.assets.BTC;
+    if (!eth?.price || !btc?.price || btc.price <= 0) return;
+    const ratio = Number((eth.price / btc.price).toFixed(5));
+    const eth1h = eth.candles?.length >= 13 ? eth.candles[eth.candles.length - 13].close : null;
+    const btc1h = btc.candles?.length >= 13 ? btc.candles[btc.candles.length - 13].close : null;
+    let ret1h = 0;
+    if (eth1h > 0 && btc1h > 0) {
+      const r1h = eth1h / btc1h;
+      ret1h = Number((((ratio - r1h) / r1h) * 100).toFixed(2));
+    }
+    const changePct = Number(((eth.changePct || 0) - (btc.changePct || 0)).toFixed(2));
+    let trend = 'NEUTRAL';
+    if (ret1h >= 0.35) trend = 'BULLISH';
+    else if (ret1h <= -0.35) trend = 'BEARISH';
+    this.benchmarks.ETH_BTC = { price: ratio, changePct, ret15m: 0, ret1h, trend };
   }
 
   async _fetchBenchmark(yahooSym, key) {

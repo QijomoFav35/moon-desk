@@ -520,6 +520,9 @@ export default function App() {
             assets={snapshot?.assets}
             opportunities={snapshot?.opportunities}
             upcomingEvents={snapshot?.upcomingEvents || []}
+            upcomingCatalysts={snapshot?.upcomingCatalysts || []}
+            benchmarks={snapshot?.benchmarks || null}
+            optionsFlow={snapshot?.optionsFlow || null}
             preMarketBrief={snapshot?.preMarketBrief || null}
             myTrades={snapshot?.myTrades || null}
             prefs={prefs}

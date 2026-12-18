@@ -54,10 +54,26 @@ const CONFIDENCE_RANK = { high: 3, medium: 2, low: 1 };
  *   If a sensible stop cannot be computed, the setup is NOT published (returns null).
  * - "avoid" warnings carry no trade levels (entry/stop/target are null) and always have an expiry.
  */
-export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allAssets, eventGuard }) {
+export function buildSetupFromSignals({
+  asset,
+  benchmarks,
+  dailyBenchmarks,
+  allAssets,
+  eventGuard,
+  globalSentiment,
+  optionsFlow,
+}) {
   if (!asset?.symbol || !asset?.price || asset.price <= 0) return null;
 
-  const signals = runAllSignals({ asset, benchmarks, dailyBenchmarks, allAssets, eventGuard });
+  const signals = runAllSignals({
+    asset,
+    benchmarks,
+    dailyBenchmarks,
+    allAssets,
+    eventGuard,
+    globalSentiment,
+    optionsFlow,
+  });
   if (!signals.length) return null;
 
   const now = Date.now();
@@ -242,7 +258,14 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
   };
 }
 
-export function buildAllSetups(assets, benchmarks, dailyBenchmarks, eventGuard) {
+export function buildAllSetups(
+  assets,
+  benchmarks,
+  dailyBenchmarks,
+  eventGuard,
+  globalSentiment,
+  optionsFlow
+) {
   const now = Date.now();
   const list = [];
 
@@ -255,6 +278,8 @@ export function buildAllSetups(assets, benchmarks, dailyBenchmarks, eventGuard) 
       dailyBenchmarks,
       allAssets: assets,
       eventGuard,
+      globalSentiment,
+      optionsFlow,
     });
 
     // If an avoid warning fires, clear any pinned directional setup and show the avoid warning

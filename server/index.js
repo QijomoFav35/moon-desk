@@ -15,6 +15,8 @@ import { TrendsEngine } from './trendsEngine.js';
 import { EventGuardService } from './eventGuard.js';
 import { PreMarketBriefService } from './preMarketBrief.js';
 import { PersonalTradeTracker } from './myTrades.js';
+import { OptionsFlowService } from './optionsFlow.js';
+import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
@@ -40,6 +42,7 @@ const trendsEngine = new TrendsEngine();
 const eventGuard = new EventGuardService();
 const preMarketBrief = new PreMarketBriefService(store);
 const myTrades = new PersonalTradeTracker(store);
+const optionsFlow = new OptionsFlowService();
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -53,12 +56,21 @@ function buildFullPayload(wagerUsd = 100) {
       snap.assets
     );
   }
+  const liveOptions = optionsFlow.getAll();
   const setups = buildAllSetups(
     snap.assets,
     snap.benchmarks,
     snap.dailyBenchmarks,
-    eventGuard
+    eventGuard,
+    snap.globalSentiment,
+    liveOptions
   );
+  const upcomingCatalysts = collectAllCatalysts({
+    assets: snap.assets,
+    benchmarks: snap.benchmarks,
+    globalSentiment: snap.globalSentiment,
+    optionsFlow: liveOptions,
+  });
   return {
     ts: snap.ts,
     stale: snap.stale,
@@ -68,6 +80,8 @@ function buildFullPayload(wagerUsd = 100) {
     telegram: telegram.getStatus(),
     marketRadar: radar.getLatest(),
     upcomingEvents: eventGuard.getUpcomingEvents(),
+    upcomingCatalysts,
+    optionsFlow: liveOptions,
     preMarketBrief: preMarketBrief.getLatest(snap),
     myTrades: myTrades.getSummary(snap.assets),
     globalSentiment: snap.globalSentiment,
@@ -94,6 +108,22 @@ app.get('/api/track-record', (_req, res) => {
 
 app.get('/api/trends', (_req, res) => {
   res.json(trendsEngine.getSummary());
+});
+
+app.get('/api/catalysts', (_req, res) => {
+  const snap = hub.getSnapshot();
+  const liveOptions = optionsFlow.getAll();
+  res.json({
+    updatedAt: snap.ts,
+    benchmarks: snap.benchmarks,
+    optionsFlow: liveOptions,
+    catalysts: collectAllCatalysts({
+      assets: snap.assets,
+      benchmarks: snap.benchmarks,
+      globalSentiment: snap.globalSentiment,
+      optionsFlow: liveOptions,
+    }),
+  });
 });
 
 app.get('/api/premarket-brief', (_req, res) => {
@@ -309,6 +339,7 @@ myTrades.init().catch((err) => {
 });
 
 eventGuard.start();
+optionsFlow.start();
 
 hub.start().catch((err) => {
   console.error('[FeedHub] Startup error:', err.message);

@@ -24,6 +24,9 @@ export default function OpportunityFeed({
   assets,
   opportunities,
   upcomingEvents,
+  upcomingCatalysts,
+  benchmarks,
+  optionsFlow,
   preMarketBrief,
   myTrades,
   prefs,
@@ -37,9 +40,11 @@ export default function OpportunityFeed({
 }) {
   const [expandedId, setExpandedId] = useState(null);
   const [showBrief, setShowBrief] = useState(false);
+  const [showCatalysts, setShowCatalysts] = useState(false);
 
   const followed = new Set(prefs.assets || ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD']);
   const visible = (setups || []).filter((s) => followed.has(s.asset));
+  const visibleCatalysts = (upcomingCatalysts || []).filter((c) => followed.has(c.asset));
   const actionable = visible.filter((s) => s.direction === 'long' || s.direction === 'short');
   const warnings = visible.filter((s) => s.direction === 'avoid');
   const closedMarketWarnings = warnings.filter((s) =>
@@ -197,6 +202,77 @@ export default function OpportunityFeed({
                   </span>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Anticipatory Catalyst Radar (Macro Lead-Lag, Gamma Walls, Squeezes, Sweeps, News/Price) */}
+      {(visibleCatalysts.length > 0 || benchmarks?.VIX?.price || benchmarks?.US10Y?.price) && (
+        <div className="premarket-strip">
+          <button
+            type="button"
+            className="premarket-toggle"
+            onClick={() => setShowCatalysts((v) => !v)}
+          >
+            <span className="premarket-summary">
+              <strong>Catalyst Radar</strong>:{' '}
+              {visibleCatalysts.length > 0 ? (
+                <span className="mono">
+                  <strong>{visibleCatalysts.length}</strong> brewing (
+                  {visibleCatalysts
+                    .slice(0, 2)
+                    .map((c) => `${c.asset} ${c.catalyst}`)
+                    .join(' · ')}
+                  )
+                </span>
+              ) : (
+                <span className="mono text-muted">Macro pulse &amp; options walls live</span>
+              )}
+            </span>
+            {showCatalysts ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+          </button>
+          {showCatalysts && (
+            <div className="premarket-body">
+              {/* Macro Lead-Lag Pulse */}
+              {benchmarks && (
+                <div className="premarket-row mono" style={{ paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
+                  <span>
+                    {benchmarks.VIX?.price ? `VIX ${benchmarks.VIX.price.toFixed(1)} (${benchmarks.VIX.ret1h >= 0 ? '+' : ''}${benchmarks.VIX.ret1h}% 1h)` : ''}
+                    {benchmarks.US10Y?.price ? ` · US10Y ${benchmarks.US10Y.price.toFixed(2)}%` : ''}
+                    {benchmarks.DXY?.price ? ` · DXY ${benchmarks.DXY.price.toFixed(2)}` : ''}
+                    {benchmarks.SMH?.price ? ` · SMH ${benchmarks.SMH.ret1h >= 0 ? '+' : ''}${benchmarks.SMH.ret1h}%` : ''}
+                    {benchmarks.ETH_BTC?.price ? ` · ETH/BTC ${benchmarks.ETH_BTC.ret1h >= 0 ? '+' : ''}${benchmarks.ETH_BTC.ret1h}%` : ''}
+                  </span>
+                </div>
+              )}
+
+              {/* Active Anticipatory Catalysts */}
+              {visibleCatalysts.map((c, idx) => (
+                <div key={`${c.asset}-${c.catalyst}-${idx}`} className="premarket-row">
+                  <span>
+                    <strong className="mono">{c.asset}</strong>{' '}
+                    <span className={`opp-dir-pill small ${c.direction === 'long' ? 'long' : 'short'}`}>
+                      {c.catalyst}
+                    </span>{' '}
+                    <span className="text-muted" style={{ fontSize: 12 }}>{c.reason}</span>
+                  </span>
+                </div>
+              ))}
+
+              {/* Options Gamma Walls for followed stocks */}
+              {optionsFlow && Object.values(optionsFlow).filter((o) => followed.has(o.symbol)).length > 0 && (
+                <div className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)', paddingTop: 4 }}>
+                  <strong>Options Walls:</strong>{' '}
+                  {Object.values(optionsFlow)
+                    .filter((o) => followed.has(o.symbol))
+                    .map(
+                      (o) =>
+                        `${o.symbol} (Call $${o.callWall || '—'} / Put $${o.putFloor || '—'} · P/C ${o.putCallVolRatio ?? '—'})`
+                    )
+                    .join(' · ')}
+                </div>
+              )}
             </div>
           )}
         </div>
