@@ -1,0 +1,443 @@
+{
+  "generatedAt": "2026-12-18T13:28:20.068Z",
+  "costs": {
+    "platform": "moon",
+    "spreadBps": 6,
+    "openFeePct": 1,
+    "holdingFeePctPer8h": 0.25,
+    "feeBpsPerSide": 4,
+    "fundingBpsPer8h": 1
+  },
+  "rule": "Only (asset, timeframe, pattern) with IS trades>=3, IS expectancy>0, OOS trades>=3, OOS expectancy>0 after costs are enabled.",
+  "enabled": [
+    {
+      "asset": "BTC",
+      "timeframe": "4h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 24,
+        "wins": 2,
+        "losses": 6,
+        "expired": 16,
+        "winRate": 62.5,
+        "avgR": 0.209,
+        "expectancyAfterCosts": 0.209,
+        "maxDrawdownR": 3.14
+      },
+      "outOfSample": {
+        "trades": 11,
+        "wins": 2,
+        "losses": 2,
+        "expired": 7,
+        "winRate": 63.6,
+        "avgR": 0.307,
+        "expectancyAfterCosts": 0.307,
+        "maxDrawdownR": 1.68
+      }
+    },
+    {
+      "asset": "ETH",
+      "timeframe": "2h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "baseline_1.5R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.25,
+        "minRR": 1.5
+      },
+      "inSample": {
+        "trades": 25,
+        "wins": 8,
+        "losses": 8,
+        "expired": 9,
+        "winRate": 60,
+        "avgR": 0.219,
+        "expectancyAfterCosts": 0.219,
+        "maxDrawdownR": 3.05
+      },
+      "outOfSample": {
+        "trades": 25,
+        "wins": 5,
+        "losses": 9,
+        "expired": 11,
+        "winRate": 60,
+        "avgR": 0.086,
+        "expectancyAfterCosts": 0.086,
+        "maxDrawdownR": 3.19
+      }
+    },
+    {
+      "asset": "SOL",
+      "timeframe": "2h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 18,
+        "wins": 3,
+        "losses": 4,
+        "expired": 11,
+        "winRate": 55.6,
+        "avgR": 0.214,
+        "expectancyAfterCosts": 0.214,
+        "maxDrawdownR": 2.57
+      },
+      "outOfSample": {
+        "trades": 11,
+        "wins": 0,
+        "losses": 3,
+        "expired": 8,
+        "winRate": 63.6,
+        "avgR": 0.415,
+        "expectancyAfterCosts": 0.415,
+        "maxDrawdownR": 1.06
+      }
+    },
+    {
+      "asset": "SOL",
+      "timeframe": "4h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 24,
+        "wins": 5,
+        "losses": 5,
+        "expired": 14,
+        "winRate": 66.7,
+        "avgR": 0.297,
+        "expectancyAfterCosts": 0.297,
+        "maxDrawdownR": 2.1
+      },
+      "outOfSample": {
+        "trades": 9,
+        "wins": 1,
+        "losses": 4,
+        "expired": 4,
+        "winRate": 55.6,
+        "avgR": 0.023,
+        "expectancyAfterCosts": 0.023,
+        "maxDrawdownR": 2.09
+      }
+    },
+    {
+      "asset": "NVDA",
+      "timeframe": "1h",
+      "pattern": "bos",
+      "paramSet": "wider_swings_1.8R",
+      "params": {
+        "pivotLeft": 3,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.35,
+        "minRR": 1.8
+      },
+      "inSample": {
+        "trades": 9,
+        "wins": 0,
+        "losses": 0,
+        "expired": 9,
+        "winRate": 66.7,
+        "avgR": 0.441,
+        "expectancyAfterCosts": 0.441,
+        "maxDrawdownR": 0.57
+      },
+      "outOfSample": {
+        "trades": 6,
+        "wins": 0,
+        "losses": 1,
+        "expired": 5,
+        "winRate": 66.7,
+        "avgR": 0.328,
+        "expectancyAfterCosts": 0.328,
+        "maxDrawdownR": 1.04
+      }
+    },
+    {
+      "asset": "NVDA",
+      "timeframe": "2h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "wider_swings_1.8R",
+      "params": {
+        "pivotLeft": 3,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.35,
+        "minRR": 1.8
+      },
+      "inSample": {
+        "trades": 58,
+        "wins": 11,
+        "losses": 20,
+        "expired": 27,
+        "winRate": 56.9,
+        "avgR": 0.275,
+        "expectancyAfterCosts": 0.275,
+        "maxDrawdownR": 4.85
+      },
+      "outOfSample": {
+        "trades": 41,
+        "wins": 8,
+        "losses": 19,
+        "expired": 14,
+        "winRate": 46.3,
+        "avgR": 0.013,
+        "expectancyAfterCosts": 0.013,
+        "maxDrawdownR": 5.05
+      }
+    },
+    {
+      "asset": "PLTR",
+      "timeframe": "2h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 50,
+        "wins": 11,
+        "losses": 22,
+        "expired": 17,
+        "winRate": 50,
+        "avgR": 0.159,
+        "expectancyAfterCosts": 0.159,
+        "maxDrawdownR": 4.99
+      },
+      "outOfSample": {
+        "trades": 34,
+        "wins": 8,
+        "losses": 15,
+        "expired": 11,
+        "winRate": 50,
+        "avgR": 0.236,
+        "expectancyAfterCosts": 0.236,
+        "maxDrawdownR": 3.56
+      }
+    },
+    {
+      "asset": "AMD",
+      "timeframe": "1h",
+      "pattern": "bos",
+      "paramSet": "wider_swings_1.8R",
+      "params": {
+        "pivotLeft": 3,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.35,
+        "minRR": 1.8
+      },
+      "inSample": {
+        "trades": 18,
+        "wins": 3,
+        "losses": 2,
+        "expired": 13,
+        "winRate": 55.6,
+        "avgR": 0.33,
+        "expectancyAfterCosts": 0.33,
+        "maxDrawdownR": 1.29
+      },
+      "outOfSample": {
+        "trades": 5,
+        "wins": 1,
+        "losses": 1,
+        "expired": 3,
+        "winRate": 80,
+        "avgR": 0.692,
+        "expectancyAfterCosts": 0.692,
+        "maxDrawdownR": 1.02
+      }
+    },
+    {
+      "asset": "AMD",
+      "timeframe": "2h",
+      "pattern": "liquidity_sweep",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 68,
+        "wins": 13,
+        "losses": 29,
+        "expired": 26,
+        "winRate": 44.1,
+        "avgR": 0.067,
+        "expectancyAfterCosts": 0.067,
+        "maxDrawdownR": 10.44
+      },
+      "outOfSample": {
+        "trades": 38,
+        "wins": 6,
+        "losses": 18,
+        "expired": 14,
+        "winRate": 39.5,
+        "avgR": 0.075,
+        "expectancyAfterCosts": 0.075,
+        "maxDrawdownR": 4.41
+      }
+    },
+    {
+      "asset": "META",
+      "timeframe": "1h",
+      "pattern": "double_top_bottom",
+      "paramSet": "wider_swings_1.8R",
+      "params": {
+        "pivotLeft": 3,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.35,
+        "minRR": 1.8
+      },
+      "inSample": {
+        "trades": 8,
+        "wins": 0,
+        "losses": 1,
+        "expired": 7,
+        "winRate": 50,
+        "avgR": 0.222,
+        "expectancyAfterCosts": 0.222,
+        "maxDrawdownR": 1.66
+      },
+      "outOfSample": {
+        "trades": 3,
+        "wins": 1,
+        "losses": 0,
+        "expired": 2,
+        "winRate": 100,
+        "avgR": 0.916,
+        "expectancyAfterCosts": 0.916,
+        "maxDrawdownR": 0
+      }
+    },
+    {
+      "asset": "TSLA",
+      "timeframe": "1h",
+      "pattern": "bos",
+      "paramSet": "baseline_1.5R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.25,
+        "minRR": 1.5
+      },
+      "inSample": {
+        "trades": 22,
+        "wins": 5,
+        "losses": 5,
+        "expired": 12,
+        "winRate": 50,
+        "avgR": 0.144,
+        "expectancyAfterCosts": 0.144,
+        "maxDrawdownR": 1.88
+      },
+      "outOfSample": {
+        "trades": 15,
+        "wins": 3,
+        "losses": 0,
+        "expired": 12,
+        "winRate": 60,
+        "avgR": 0.269,
+        "expectancyAfterCosts": 0.269,
+        "maxDrawdownR": 0.54
+      }
+    },
+    {
+      "asset": "XAU/USD",
+      "timeframe": "1h",
+      "pattern": "bos",
+      "paramSet": "wider_swings_1.8R",
+      "params": {
+        "pivotLeft": 3,
+        "pivotRight": 2,
+        "minBodyRatio": 0.5,
+        "stopBufferAtr": 0.35,
+        "minRR": 1.8
+      },
+      "inSample": {
+        "trades": 20,
+        "wins": 2,
+        "losses": 5,
+        "expired": 13,
+        "winRate": 55,
+        "avgR": 0.02,
+        "expectancyAfterCosts": 0.02,
+        "maxDrawdownR": 2.61
+      },
+      "outOfSample": {
+        "trades": 14,
+        "wins": 1,
+        "losses": 3,
+        "expired": 10,
+        "winRate": 57.1,
+        "avgR": 0.043,
+        "expectancyAfterCosts": 0.043,
+        "maxDrawdownR": 2.51
+      }
+    },
+    {
+      "asset": "XAU/USD",
+      "timeframe": "2h",
+      "pattern": "range_flag_breakout",
+      "paramSet": "selective_2.0R",
+      "params": {
+        "pivotLeft": 2,
+        "pivotRight": 2,
+        "minBodyRatio": 0.55,
+        "stopBufferAtr": 0.3,
+        "minRR": 2
+      },
+      "inSample": {
+        "trades": 10,
+        "wins": 0,
+        "losses": 1,
+        "expired": 9,
+        "winRate": 60,
+        "avgR": 0.022,
+        "expectancyAfterCosts": 0.022,
+        "maxDrawdownR": 1.1
+      },
+      "outOfSample": {
+        "trades": 4,
+        "wins": 0,
+        "losses": 0,
+        "expired": 4,
+        "winRate": 75,
+        "avgR": 0.12,
+        "expectancyAfterCosts": 0.12,
+        "maxDrawdownR": 0.59
+      }
+    }
+  ]
+}

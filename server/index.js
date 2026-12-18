@@ -17,6 +17,7 @@ import { PreMarketBriefService } from './preMarketBrief.js';
 import { PersonalTradeTracker } from './myTrades.js';
 import { OptionsFlowService } from './optionsFlow.js';
 import { CatalystPulseService } from './catalystPulse.js';
+import { FourModuleOrchestrator } from './modules/fourModuleOrchestrator.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
 import { calculatePosition } from '../shared/fees.js';
@@ -46,6 +47,17 @@ const preMarketBrief = new PreMarketBriefService(store);
 const myTrades = new PersonalTradeTracker(store);
 const optionsFlow = new OptionsFlowService();
 const catalystPulse = new CatalystPulseService();
+const v2Engine = new FourModuleOrchestrator({
+  store,
+  getLivePrices: () => {
+    const snap = hub.getSnapshot();
+    const map = {};
+    for (const [sym, a] of Object.entries(snap.assets || {})) {
+      if (a?.price) map[sym] = a.price;
+    }
+    return map;
+  },
+});
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -160,6 +172,19 @@ app.get('/api/patterns', (_req, res) => {
 app.get('/api/catalyst-pulse', (_req, res) => {
   const snap = hub.getSnapshot();
   res.json(catalystPulse.getLiveIntelligence(snap.assets, optionsFlow.getAll()));
+});
+
+app.get('/api/v2/status', (_req, res) => {
+  res.json(v2Engine.getStatus());
+});
+
+app.post('/api/v2/test-alerts', async (_req, res) => {
+  try {
+    const out = await v2Engine.sendTestAlerts();
+    res.json({ ok: true, ...out });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: sanitizeError(err) });
+  }
 });
 
 app.get('/api/premarket-brief', (_req, res) => {
@@ -377,6 +402,7 @@ myTrades.init().catch((err) => {
 eventGuard.start();
 optionsFlow.start();
 catalystPulse.start();
+v2Engine.start().catch((err) => logStepFailure('FourModuleOrchestrator', 'start', err));
 
 hub.start().catch((err) => {
   console.error('[FeedHub] Startup error:', err.message);
