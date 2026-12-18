@@ -11,6 +11,7 @@ import { evaluateAssetOpportunity } from './engine.js';
 import { buildAllSetups } from './setupEngine.js';
 import { getSignalCatalog } from './signals/index.js';
 import { TrackRecordService } from './trackRecord.js';
+import { TrendsEngine } from './trendsEngine.js';
 import { calculatePosition } from '../shared/fees.js';
 import { generateDeskBrief, getBriefEngineStatus } from './deskBrief.js';
 import { TelegramWatcher } from './telegramNotifier.js';
@@ -32,6 +33,7 @@ const hub = new MarketFeedHub(store);
 const telegram = new TelegramWatcher();
 const radar = new MarketRadar(store);
 const trackRecord = new TrackRecordService(store);
+const trendsEngine = new TrendsEngine();
 
 function buildFullPayload(wagerUsd = 100) {
   const snap = hub.getSnapshot();
@@ -74,6 +76,10 @@ app.get('/api/health', (_req, res) => {
 
 app.get('/api/track-record', (_req, res) => {
   res.json(trackRecord.getSummary());
+});
+
+app.get('/api/trends', (_req, res) => {
+  res.json(trendsEngine.getSummary());
 });
 
 app.post('/api/market-radar', async (_req, res) => {
@@ -245,3 +251,5 @@ radar.start(
   () => buildFullPayload(100),
   (moves, regime) => telegram.sendRadarAlerts(moves, regime)
 );
+
+trendsEngine.start(() => hub.getSnapshot());

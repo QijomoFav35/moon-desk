@@ -135,12 +135,25 @@ export function buildSetupFromSignals({ asset, benchmarks, allAssets }) {
     .digest('hex')
     .slice(0, 8);
 
+  const entryLow = roundPrice(entry * 0.9985);
+  const entryHigh = roundPrice(entry * 1.0015);
+  const buyPlan =
+    chosenDir === 'long'
+      ? `Buy near $${entryLow.toLocaleString()}–$${entryHigh.toLocaleString()} while price stays above $${stop.toLocaleString()}.`
+      : `Sell/Short near $${entryLow.toLocaleString()}–$${entryHigh.toLocaleString()} while price stays below $${stop.toLocaleString()}.`;
+  const exitPlan =
+    chosenDir === 'long'
+      ? `Take profit at $${target.toLocaleString()} (+${targetPct}%), cut loss at $${stop.toLocaleString()} (-${stopPct}%), or exit before expiry.`
+      : `Take profit at $${target.toLocaleString()} (+${targetPct}%), cut loss at $${stop.toLocaleString()} (-${stopPct}%), or exit before expiry.`;
+
   return {
     id: `setup-${asset.symbol.replace('/', '')}-${shortHash}`,
     asset: asset.symbol,
     direction: chosenDir,
     confidence: scoreToConfidence(netScore),
     reason: primarySignal.reason,
+    buyPlan,
+    exitPlan,
     entry,
     stop,
     target,

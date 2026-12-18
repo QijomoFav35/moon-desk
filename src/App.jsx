@@ -11,6 +11,7 @@ import PaperJournal, { computeLivePaperPnl } from './components/PaperJournal';
 import ReceiptBanner from './components/ReceiptBanner';
 import TrackRecordPage from './components/TrackRecordPage';
 import HowItWorksPage from './components/HowItWorksPage';
+import TrendsPage from './components/TrendsPage';
 import OpportunityFeed from './components/OpportunityFeed';
 import OnboardingModal from './components/OnboardingModal';
 import { calculatePosition, fmtCompactUsd, fmtPrice, fmtUsd } from './utils/format';
@@ -455,6 +456,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`btn-sm ${route === '/trends' ? 'alert-active' : ''}`}
+            onClick={() => navigate(route === '/trends' ? '/' : '/trends')}
+          >
+            Trends
+          </button>
+          <button
+            type="button"
             className="btn-sm"
             onClick={() => setShowPrefsModal(true)}
             title="Choose followed markets, risk %, and exchange"
@@ -484,6 +492,8 @@ export default function App() {
 
       {route === '/track-record' ? (
         <TrackRecordPage onBack={() => navigate('/')} />
+      ) : route === '/trends' ? (
+        <TrendsPage onBack={() => navigate('/')} />
       ) : route === '/how-it-works' ? (
         <HowItWorksPage
           onBack={() => navigate('/')}
@@ -690,7 +700,14 @@ export default function App() {
       )}
 
       <footer className="desk-footer">
-        <div style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="footer-link"
+            onClick={() => navigate('/trends')}
+          >
+            Trends
+          </button>
           <button
             type="button"
             className="footer-link"

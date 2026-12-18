@@ -140,6 +140,21 @@ export default function OpportunityFeed({
                   </div>
                 )}
 
+                {(s.buyPlan || s.exitPlan) && (
+                  <div className="opp-plan-box">
+                    {s.buyPlan && (
+                      <div>
+                        <strong>When to {isLong ? 'buy' : 'sell'}:</strong> {s.buyPlan}
+                      </div>
+                    )}
+                    {s.exitPlan && (
+                      <div>
+                        <strong>When to exit:</strong> {s.exitPlan}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="opp-actions">
                   <a
                     href={getExchangeUrl(prefs.exchange, s.asset)}
