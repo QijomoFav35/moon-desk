@@ -86,17 +86,60 @@ function buildFullPayload(wagerUsd = 100) {
       });
     }
   }
-  const setups = buildAllSetups(
+
+  // Unified backtest-gated Home feed:
+  // - Actionable directional setups come strictly from active v2Engine TRADE_ALERTs (positive OOS only)
+  // - Avoid warnings (closed US markets / event risk) still come from buildAllSetups
+  const legacySetups = buildAllSetups(
     assetsWithStructure,
     snap.benchmarks,
     snap.dailyBenchmarks,
     eventGuard,
     snap.globalSentiment,
     liveOptions
-  ).map((s) => {
-    const driver = catalystPulse.getCatalystForAsset(s.asset, s.direction);
-    return driver ? { ...s, catalystHeadline: driver } : s;
-  });
+  );
+  const avoidWarnings = legacySetups.filter((s) => s.direction === 'avoid');
+
+  const v2OpenTrades = (v2Engine.bot.alerts || [])
+    .filter((a) => a.type === 'TRADE_ALERT' && a.status === 'open')
+    .map((a) => {
+      const driver = catalystPulse.getCatalystForAsset(a.asset, a.direction);
+      return {
+        id: a.id,
+        asset: a.asset,
+        direction: a.direction,
+        confidence: 'high',
+        pattern: `${a.pattern} (${a.timeframe})`,
+        timeframe: a.timeframe,
+        htfBias: `Backtest: ${a.backtest?.winRate ?? 0}% win · +${a.backtest?.expectancyR ?? 0}R OOS`,
+        confirmationRule: (a.reasons || []).join(' '),
+        reason: a.reasons?.[0] || `${a.asset} confirmed ${a.timeframe} ${a.pattern}`,
+        entry: a.entry,
+        stop: a.stop,
+        target: a.target,
+        expiresAt: a.expiresAt,
+        createdAt: a.createdAt,
+        feeCheck: {
+          safeMaxLeverage: a.suggestedMaxLeverage,
+          bustPrice:
+            a.direction === 'long'
+              ? Number((a.entry * (1 - 1 / a.suggestedMaxLeverage)).toFixed(a.entry < 5 ? 4 : 2))
+              : Number((a.entry * (1 + 1 / a.suggestedMaxLeverage)).toFixed(a.entry < 5 ? 4 : 2)),
+          netRR: a.rewardRisk,
+        },
+        backtest: a.backtest,
+        catalystHeadline: driver || null,
+        signalsUsed: (a.contributingModules || []).map((mod, idx) => ({
+          signalId: mod,
+          direction: a.direction,
+          score: 85,
+          reason: a.reasons?.[idx] || a.reasons?.[0] || '',
+          sources: [mod],
+        })),
+      };
+    });
+
+  const setups = [...v2OpenTrades, ...avoidWarnings];
   const upcomingCatalysts = collectAllCatalysts({
     assets: assetsWithStructure,
     benchmarks: snap.benchmarks,
