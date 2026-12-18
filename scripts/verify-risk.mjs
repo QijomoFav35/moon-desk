@@ -138,6 +138,7 @@ import {
   transactionCostAttribution,
 } from '../shared/analytics.js';
 import { SignalStabilityTracker } from '../server/signalTracker.js';
+import { detectPreMoveSetup } from '../server/modules/preMoveModule.js';
 
 // P0 Aggregate portfolio risk limits & emergency suspension
 const okPort = evaluatePortfolioRisk({ netLossUsd: 10, wagerUsd: 34.48 }, { accountSize: 1000, riskPct: 1, maxPortfolioRiskPct: 3 }, { risk: 15, available: 900, realized: 0, drawdown: 0 });
@@ -182,3 +183,96 @@ assert.equal(cap.length, 4);
 const tca = transactionCostAttribution([]);
 assert.equal(tca.n, 0);
 console.log('P0 portfolio governance, conflict telemetry, P1 lifecycle/bootstrap, and P2 VaR/capacity/TCA checks passed');
+
+// Pre-Move & Overnight Equity Perp tests (NVDA quiet-close + $22M 4h sharp long + OI surge + 0 news)
+const nvdaQuietBars = Array.from({ length: 30 }, (_, i) => ({
+  ts: Date.now() - (30 - i) * 3600000,
+  open: 123.1,
+  high: i >= 24 ? 123.55 : 124.4,
+  low: i >= 24 ? 123.0 : 122.2,
+  close: 123.28,
+  volume: 1000,
+}));
+const nvdaPreMove = detectPreMoveSetup({
+  asset: {
+    symbol: 'NVDA',
+    assetClass: 'Stock',
+    marketState: 'POST',
+    price: 123.95,
+    prevClose: 123.28,
+    changePct: 0.54,
+    candles1h: nvdaQuietBars,
+    hyperliquid: {
+      markPx: 123.95,
+      oraclePx: 123.28,
+      basisPct: 0.54,
+      oiUsd: 160_000_000,
+      oiDelta4hUsd: 22_000_000,
+      sharpNetDelta4hUsd: 22_000_000,
+      sharpLeanPct: 68,
+      sharpLongCount: 9,
+      sharpShortCount: 2,
+      singleWalletDominated: false,
+      funding1hPct: 0.0021,
+    },
+  },
+  optionsFlow: { NVDA: { callWall: 135, putFloor: 118, putCallVolRatio: 0.58 } },
+  benchmarks: { SMH: { changePct: 0.85 } },
+  newsItems: [],
+});
+assert.equal(nvdaPreMove.qualified, true);
+assert.equal(nvdaPreMove.direction, 'long');
+assert.equal(nvdaPreMove.isStealthPreNews, true);
+assert.equal(nvdaPreMove.plan.mode, 'OVERNIGHT_PERP');
+assert.ok(nvdaPreMove.plan.stop < nvdaPreMove.plan.entry && nvdaPreMove.plan.target > nvdaPreMove.plan.entry);
+
+// Anti-wash guard rejects single-wallet dominated positioning
+const washBlocked = detectPreMoveSetup({
+  asset: {
+    symbol: 'NVDA',
+    assetClass: 'Stock',
+    marketState: 'POST',
+    price: 123.95,
+    prevClose: 123.28,
+    candles1h: nvdaQuietBars,
+    hyperliquid: {
+      markPx: 123.95,
+      oiUsd: 160_000_000,
+      oiDelta4hUsd: 22_000_000,
+      sharpNetDelta4hUsd: 22_000_000,
+      sharpLeanPct: 90,
+      sharpLongCount: 2,
+      sharpShortCount: 0,
+      singleWalletDominated: true,
+    },
+  },
+  newsItems: [],
+});
+assert.equal(washBlocked.qualified, false);
+assert.equal(washBlocked.statusLabel, 'WASH GUARD');
+
+// Rejects already-extended (>1.8% 4h move) setups so we don't chase
+const extendedRejected = detectPreMoveSetup({
+  asset: {
+    symbol: 'NVDA',
+    assetClass: 'Stock',
+    marketState: 'REGULAR',
+    price: 128.5,
+    prevClose: 123.28,
+    candles1h: nvdaQuietBars,
+    hyperliquid: {
+      markPx: 128.5,
+      oiUsd: 160_000_000,
+      oiDelta4hUsd: 22_000_000,
+      sharpNetDelta4hUsd: 22_000_000,
+      sharpLeanPct: 68,
+      sharpLongCount: 9,
+      sharpShortCount: 2,
+      singleWalletDominated: false,
+    },
+  },
+  newsItems: [],
+});
+assert.equal(extendedRejected.qualified, false);
+assert.equal(extendedRejected.statusLabel, 'EXTENDED');
+console.log('Pre-Move & Overnight Perp stealth accumulation, wash-guard, and anti-chase checks passed');

@@ -19,6 +19,7 @@ import { PersonalTradeTracker } from './myTrades.js';
 import { OptionsFlowService } from './optionsFlow.js';
 import { CatalystPulseService } from './catalystPulse.js';
 import { FourModuleOrchestrator } from './modules/fourModuleOrchestrator.js';
+import { evaluatePreMoveUniverse } from './modules/preMoveModule.js';
 import { SignalStabilityTracker } from './signalTracker.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
@@ -165,10 +166,20 @@ function buildFullPayload(wagerUsd = 100) {
     globalSentiment: snap.globalSentiment,
     optionsFlow: liveOptions,
   });
+  const liveCatalystPulse = catalystPulse.getLiveIntelligence(assetsWithStructure, liveOptions);
+  const preMove = evaluatePreMoveUniverse({
+    assets: assetsWithStructure,
+    optionsFlow: liveOptions,
+    benchmarks: snap.benchmarks,
+    newsItems: liveCatalystPulse?.catalysts || [],
+    nowTs: snap.ts,
+  });
+
   return {
     ts: snap.ts,
     conflicts,
     funnel: v2Engine.getFunnel(),
+    preMove,
     stale: snap.stale,
     rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
@@ -177,7 +188,7 @@ function buildFullPayload(wagerUsd = 100) {
     marketRadar: radar.getLatest(),
     upcomingEvents: eventGuard.getUpcomingEvents(),
     upcomingCatalysts,
-    catalystPulse: catalystPulse.getLiveIntelligence(assetsWithStructure, liveOptions),
+    catalystPulse: liveCatalystPulse,
     stalkingSetups,
     optionsFlow: liveOptions,
     preMarketBrief: preMarketBrief.getLatest(snap),
@@ -239,6 +250,11 @@ app.get('/api/patterns', (_req, res) => {
 app.get('/api/catalyst-pulse', (_req, res) => {
   const snap = hub.getSnapshot();
   res.json(catalystPulse.getLiveIntelligence(snap.assets, optionsFlow.getAll()));
+});
+
+app.get('/api/pre-move', (_req, res) => {
+  const payload = buildFullPayload(100);
+  res.json(payload.preMove || { setups: [], overnightEquities: [], rows: [] });
 });
 
 app.get('/api/v2/status', (_req, res) => {
@@ -480,8 +496,14 @@ setInterval(() => {
 setInterval(() => {
   const payload = buildFullPayload(100);
   // The strategy bot owns entry and outcome notifications.
+  // Also log high-conviction Pre-Move setups (tagged pre-move-v1) for forward outcome tracking
+  const preMoveTracked = (payload.preMove?.setups || []).map((pm) => ({
+    ...pm,
+    strategyVersion: 'pre-move-v1',
+    pattern: pm.stealthPreNews ? 'Stealth Pre-Move' : pm.mode === 'OVERNIGHT_PERP' ? 'Overnight Perp Lean' : 'Pre-Move Coil',
+  }));
   trackRecord
-    .ingestSetups(payload.setups, payload.assets, payload.opportunities)
+    .ingestSetups([...payload.setups, ...preMoveTracked], payload.assets, payload.opportunities)
     .then(() => trackRecord.evaluateOpenSetups(payload.assets))
     .catch((err) => logStepFailure('TrackRecord', 'scheduled evaluation', err));
   myTrades

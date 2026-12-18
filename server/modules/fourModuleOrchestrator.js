@@ -68,7 +68,7 @@ export class FourModuleOrchestrator {
     const assets = this.bot.config.watchlist;
     await Promise.allSettled([
       this.newsSvc.refreshCalendar(),
-      this.whaleSvc.loadActiveWallets(30).then(() => this.whaleSvc.load30dBaselines(assets)),
+      this.whaleSvc.loadActiveWallets(60).then(() => this.whaleSvc.load30dBaselines(assets)),
     ]);
     await this.runScan();
   }

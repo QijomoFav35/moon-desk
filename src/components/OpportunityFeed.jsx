@@ -57,6 +57,7 @@ export default function OpportunityFeed({
   benchmarks,
   optionsFlow,
   preMarketBrief,
+  preMove,
   myTrades,
   prefs,
   nowMs,
@@ -396,6 +397,151 @@ export default function OpportunityFeed({
           </div>
         )}
       </section>
+
+      {/* ZONE 1B: PRE-MOVE & OVERNIGHT PERP LEAN (Flow-First, Before the Breakout) */}
+      {(() => {
+        const pmSetups = (preMove?.setups || []).filter((s) => followed.has(s.asset));
+        const overnightEq = (preMove?.overnightEquities || []).filter((e) => followed.has(e.symbol));
+        const showOvernight = preMove?.isEquityAfterHours && overnightEq.length > 0;
+        if (!pmSetups.length && !showOvernight) return null;
+        return (
+          <section className="play-section">
+            <div className="play-section-head">
+              <h2>
+                {showOvernight ? 'Overnight perp lean & pre-move radar' : 'Pre-move & stealth accumulation'}
+              </h2>
+              <span className="play-section-sub">
+                Tracks sharp positioning, venue OI expansion, and coiled range before a breakout candle closes.
+              </span>
+            </div>
+
+            {pmSetups.length > 0 && (
+              <div className="feed-list" style={{ marginBottom: showOvernight ? 12 : 0 }}>
+                {pmSetups.map((pm) => {
+                  const isLong = pm.direction === 'long';
+                  return (
+                    <article
+                      key={pm.id}
+                      className={`play-card ${isLong ? 'play-long' : 'play-short'}`}
+                    >
+                      <div className="play-card-top">
+                        <div className="play-title-group">
+                          <span className={`play-action-tag ${isLong ? 'long' : 'short'}`}>
+                            {isLong ? 'PRE-MOVE LONG' : 'PRE-MOVE SHORT'}
+                          </span>
+                          <span className="play-asset">{pm.asset}</span>
+                          <span className="play-htf mono">Score {pm.score}/100 · {pm.rewardRisk}R</span>
+                        </div>
+                        <span className="play-driver-badge">
+                          {pm.stealthPreNews
+                            ? 'Stealth · 0 breaking news'
+                            : pm.mode === 'OVERNIGHT_PERP'
+                            ? '24/7 Overnight Perp'
+                            : 'Coiled Accumulation'}
+                        </span>
+                      </div>
+                      <p className="play-reason" style={{ margin: '6px 0 8px' }}>
+                        {pm.reason}
+                        {pm.optionsNote ? ` ${pm.optionsNote}.` : ''}
+                      </p>
+                      <div className="play-levels mono">
+                        <div className="play-level-box">
+                          <span className="play-level-lbl">Reference Entry</span>
+                          <span className="play-level-val">{fmtPrice(pm.entry)}</span>
+                        </div>
+                        <div className="play-level-box">
+                          <span className="play-level-lbl">Invalidation Stop</span>
+                          <span className="play-level-val text-bear">{fmtPrice(pm.stop)}</span>
+                        </div>
+                        <div className="play-level-box">
+                          <span className="play-level-lbl">Target Zone</span>
+                          <span className="play-level-val text-bull">{fmtPrice(pm.target)}</span>
+                        </div>
+                        <div className="play-level-box">
+                          <span className="play-level-lbl">Window</span>
+                          <span className="play-level-val">
+                            {formatTimeRemaining(pm.expiresAt, nowMs)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="opp-actions" style={{ marginTop: 8 }}>
+                        <a
+                          href={getExchangeUrl(prefs.exchange, pm.asset)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`opp-btn-primary ${isLong ? 'long' : 'short'}`}
+                        >
+                          Open on {exchangeLabel}
+                          <ExternalLink size={14} />
+                        </a>
+                        <button
+                          type="button"
+                          className="opp-btn-secondary"
+                          onClick={() => onOpenPro(pm.asset)}
+                        >
+                          Inspect in Pro
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+
+            {showOvernight && (
+              <div className="intel-card" style={{ padding: '10px 12px' }}>
+                <div className="play-story-label" style={{ marginBottom: 6 }}>
+                  24/7 EQUITY PERPS (CASH MARKET CLOSED · RANKED BY SHARP CONVICTION)
+                </div>
+                <div className="premarket-body mono" style={{ border: 'none', padding: 0, fontSize: 12 }}>
+                  {overnightEq.map((eq) => {
+                    const deltaAbs = Math.abs(eq.sharpNetDelta4hUsd || 0);
+                    const deltaStr =
+                      deltaAbs >= 1e6
+                        ? `${eq.sharpNetDelta4hUsd >= 0 ? '+' : '-'}$${(deltaAbs / 1e6).toFixed(2)}M`
+                        : `${eq.sharpNetDelta4hUsd >= 0 ? '+' : '-'}$${Math.round(deltaAbs / 1000)}k`;
+                    return (
+                      <div
+                        key={eq.symbol}
+                        className="premarket-row"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => onOpenPro(eq.symbol)}
+                      >
+                        <span>
+                          <strong>{eq.symbol}</strong> {fmtPrice(eq.livePx)}{' '}
+                          {eq.overnightBasisPct != null && (
+                            <span className={eq.overnightBasisPct >= 0 ? 'text-bull' : 'text-bear'}>
+                              ({eq.overnightBasisPct >= 0 ? '+' : ''}
+                              {eq.overnightBasisPct}% vs close)
+                            </span>
+                          )}
+                        </span>
+                        <span>
+                          4h Sharps{' '}
+                          <strong
+                            className={
+                              eq.sharpNetDelta4hUsd > 0
+                                ? 'text-bull'
+                                : eq.sharpNetDelta4hUsd < 0
+                                ? 'text-bear'
+                                : 'text-muted'
+                            }
+                          >
+                            {deltaStr}
+                          </strong>{' '}
+                          · OI {eq.oiDelta4hPct >= 0 ? '+' : ''}
+                          {eq.oiDelta4hPct}% ·{' '}
+                          <span className="text-muted">{eq.statusLabel}</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       <section className="play-section"><div className="play-section-head">
         <h2>Market scanner</h2><span className="play-section-sub">Moon fee model · checks are independent diagnostics · select for details</span>

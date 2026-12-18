@@ -223,23 +223,25 @@ export class HyperliquidTracker {
       const json = await res.json();
       const rows = json?.leaderboardRows || [];
 
-      // Select top 35 active, consistently profitable large traders (sharps)
-      const candidates = rows
-        .map((r) => {
-          const month = r.windowPerformances?.find((p) => p[0] === 'month')?.[1];
-          const week = r.windowPerformances?.find((p) => p[0] === 'week')?.[1];
-          const acct = parseFloat(r.accountValue || 0);
-          const monthPnl = parseFloat(month?.pnl || 0);
-          const monthRoi = parseFloat(month?.roi || 0);
-          const weekVol = parseFloat(week?.vlm || 0);
-          return {
-            addr: r.ethAddress,
-            acct,
-            monthPnl,
-            monthRoi,
-            weekVol,
-          };
-        })
+      // Select top 65 active, consistently profitable traders:
+      // 40 largest monthly-PnL whales + 25 high-ROI mid-size specialists (captures xyz: equity perp sharps)
+      const parsed = rows.map((r) => {
+        const month = r.windowPerformances?.find((p) => p[0] === 'month')?.[1];
+        const week = r.windowPerformances?.find((p) => p[0] === 'week')?.[1];
+        const acct = parseFloat(r.accountValue || 0);
+        const monthPnl = parseFloat(month?.pnl || 0);
+        const monthRoi = parseFloat(month?.roi || 0);
+        const weekVol = parseFloat(week?.vlm || 0);
+        return {
+          addr: r.ethAddress,
+          acct,
+          monthPnl,
+          monthRoi,
+          weekVol,
+        };
+      });
+
+      const whales = parsed
         .filter(
           (c) =>
             c.addr &&
@@ -249,11 +251,30 @@ export class HyperliquidTracker {
             c.weekVol >= 250000
         )
         .sort((a, b) => b.monthPnl - a.monthPnl)
-        .slice(0, 35);
+        .slice(0, 40);
+
+      const seen = new Set(whales.map((w) => w.addr));
+      const specialists = parsed
+        .filter(
+          (c) =>
+            c.addr &&
+            !seen.has(c.addr) &&
+            c.acct >= 75000 &&
+            c.monthPnl >= 12000 &&
+            c.monthRoi >= 0.08 &&
+            c.weekVol >= 150000 &&
+            c.weekVol / Math.max(1, c.acct) <= 80
+        )
+        .sort((a, b) => b.monthRoi - a.monthRoi)
+        .slice(0, 25);
+
+      const candidates = [...whales, ...specialists];
 
       if (candidates.length > 0) {
         this.sharpWallets = candidates.map((c) => c.addr);
-        console.log(`[Hyperliquid] Loaded ${this.sharpWallets.length} active sharp wallets`);
+        console.log(
+          `[Hyperliquid] Loaded ${this.sharpWallets.length} active sharp wallets (${whales.length} whales + ${specialists.length} specialists)`
+        );
       }
     } catch (err) {
       console.error('[Hyperliquid] Leaderboard fetch error:', err.message);

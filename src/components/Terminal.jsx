@@ -508,8 +508,96 @@ export default function Terminal({
   const plan = custom ? sizePlan(custom, prefs, book.available, custom) : valid ? current.plan : null;
   const cleanQuery = query.replace(/^\/+/, '').trim().toUpperCase();
   const match = rows.filter((r) => r.symbol.includes(cleanQuery));
+  const preMoveRows = snapshot.preMove?.rows || [];
   const panes = {
     Scanner: <Scanner rows={rows} select={choose} selected={symbol} />,
+    'Pre-Move': (
+      <div className="pane">
+        <div className="tools" style={{ justifyContent: 'space-between' }}>
+          <h3>Pre-Move &amp; Stealth Accumulation Radar</h3>
+          <span className="mono" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+            {snapshot.preMove?.isEquityAfterHours
+              ? 'US Cash Closed · 24/7 Equity Perps Active'
+              : 'Live 4h Positioning, OI Expansion & Volatility Compression'}
+          </span>
+        </div>
+        <div className="scanner">
+          <table>
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th>Status</th>
+                <th>Bias</th>
+                <th>Score</th>
+                <th>4h Move</th>
+                <th>4h OI Δ</th>
+                <th>4h Sharp Δ</th>
+                <th>Basis</th>
+                <th>Coil</th>
+                <th>News (4h)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {preMoveRows.map((pm) => {
+                const absDelta = Math.abs(pm.sharpNetDelta4hUsd || 0);
+                const sharpStr =
+                  absDelta >= 1e6
+                    ? `${pm.sharpNetDelta4hUsd >= 0 ? '+' : '-'}$${(absDelta / 1e6).toFixed(2)}M`
+                    : absDelta >= 1000
+                    ? `${pm.sharpNetDelta4hUsd >= 0 ? '+' : '-'}$${Math.round(absDelta / 1000)}k`
+                    : '$0';
+                const basisVal =
+                  pm.isAfterHoursEquity && pm.overnightBasisPct != null
+                    ? pm.overnightBasisPct
+                    : pm.basisPct;
+                return (
+                  <tr
+                    key={pm.symbol}
+                    className={symbol === pm.symbol ? 'selected-row' : ''}
+                    onClick={() => choose(pm.symbol)}
+                  >
+                    <td>
+                      <button type="button">{pm.symbol}</button>
+                    </td>
+                    <td className={pm.qualified ? 'state Confirmed' : ''}>{pm.statusLabel}</td>
+                    <td>{pm.direction === 'none' ? '—' : pm.direction}</td>
+                    <td>{pm.score}/100</td>
+                    <td className={pm.move4hPct < 0 ? 'text-bear' : 'text-bull'}>
+                      {pm.move4hPct >= 0 ? '+' : ''}
+                      {pm.move4hPct}%
+                    </td>
+                    <td className={pm.oiDelta4hPct > 0 ? 'text-bull' : ''}>
+                      {pm.oiDelta4hPct >= 0 ? '+' : ''}
+                      {pm.oiDelta4hPct}%
+                    </td>
+                    <td
+                      className={
+                        pm.sharpNetDelta4hUsd > 0
+                          ? 'text-bull'
+                          : pm.sharpNetDelta4hUsd < 0
+                          ? 'text-bear'
+                          : ''
+                      }
+                    >
+                      {sharpStr}
+                    </td>
+                    <td>
+                      {basisVal != null ? `${basisVal >= 0 ? '+' : ''}${basisVal}%` : '—'}
+                    </td>
+                    <td>
+                      {pm.compression?.ratio != null
+                        ? `${pm.compression.ratio}x${pm.compression.isCoiled ? ' (Coiled)' : ''}`
+                        : '—'}
+                    </td>
+                    <td>{pm.recentNewsCount === 0 ? '0 (Stealth)' : pm.recentNewsCount}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ),
     Positioning: <SharpFlowPanel asset={asset} opportunity={opp} />,
     Depth: <WhaleAndBook asset={asset} opportunity={opp} />,
     News: <NewsFeed asset={asset} />,

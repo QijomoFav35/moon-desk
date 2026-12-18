@@ -300,7 +300,7 @@ export class WhaleClusterService {
     this.latestByAsset = {};
   }
 
-  async loadActiveWallets(maxWallets = 40) {
+  async loadActiveWallets(maxWallets = 60) {
     const res = await fetch(HL_LEADERBOARD_URL);
     if (!res.ok) throw new Error(`HL leaderboard HTTP ${res.status}`);
     const json = await res.json();
@@ -314,9 +314,10 @@ export class WhaleClusterService {
       const week = r.windowPerformances?.find((p) => p[0] === 'week')?.[1];
       const acct = parseFloat(r.accountValue || 0);
       const monthPnl = parseFloat(month?.pnl || 0);
+      const monthRoi = parseFloat(month?.roi || 0);
       const weekVol = parseFloat(week?.vlm || 0);
 
-      if (!r.ethAddress || acct < 150000 || weekVol < 250000 || monthPnl < 15000) continue;
+      if (!r.ethAddress || acct < 75000 || weekVol < 150000 || monthPnl < 12000) continue;
 
       const excl = isExcludedWalletProfile({
         displayName: r.displayName || '',
@@ -333,11 +334,19 @@ export class WhaleClusterService {
         displayName: r.displayName || '',
         acct,
         monthPnl,
+        monthRoi,
         weekVol,
       });
     }
 
-    this.wallets = kept.sort((a, b) => b.monthPnl - a.monthPnl).slice(0, maxWallets);
+    const byPnl = [...kept].sort((a, b) => b.monthPnl - a.monthPnl).slice(0, Math.ceil(maxWallets * 0.65));
+    const seen = new Set(byPnl.map((w) => w.addr));
+    const byRoi = [...kept]
+      .filter((w) => !seen.has(w.addr) && w.monthRoi >= 0.08)
+      .sort((a, b) => b.monthRoi - a.monthRoi)
+      .slice(0, Math.floor(maxWallets * 0.35));
+
+    this.wallets = [...byPnl, ...byRoi];
     this.excludedProfilesCount = excluded;
     return this.wallets;
   }
