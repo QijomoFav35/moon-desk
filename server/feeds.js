@@ -11,16 +11,24 @@ const YAHOO_SEARCH = 'https://query1.finance.yahoo.com/v1/finance/search';
 
 const WHALE_THRESHOLDS = {
   BTC: 75000,
+  ETH: 50000,
   SOL: 20000,
+  XRP: 20000,
   'XAU/USD': 12000,
 };
 
 const NEWS_KEYWORDS = {
   NVDA: /nvidia|nvda|gpu|semiconductor|chip|blackwell|rubin/i,
   TSLA: /tesla|tsla|musk|cybertruck|robotaxi|ev\b/i,
+  PLTR: /palantir|pltr|aip|foundry|gotham|defense/i,
+  AMD: /\bamd\b|advanced micro|ryzen|epyc|mi300|semiconductor|chip/i,
+  META: /\bmeta\b|facebook|instagram|whatsapp|zuckerberg|reels/i,
   'XAU/USD': /gold|xau|bullion|precious|fed|inflation|treasury|metal/i,
+  'XAG/USD': /silver|xag|precious|bullion|metal|commodity/i,
   BTC: /bitcoin|btc|crypto|etf|satoshi/i,
+  ETH: /ethereum|eth\b|ether|layer 2|defi/i,
   SOL: /solana|sol\b|crypto|defi/i,
+  XRP: /\bxrp\b|ripple|sec|crypto/i,
 };
 
 function calcMedian(nums) {
@@ -36,11 +44,17 @@ export class MarketFeedHub {
   constructor(store = null) {
     this.store = store;
     this.assets = {
-      NVDA: this._initAsset('NVDA', 'Nvidia Corp.', 'Stock'),
-      TSLA: this._initAsset('TSLA', 'Tesla Inc.', 'Stock'),
-      SOL: this._initAsset('SOL', 'Solana', 'Crypto'),
       BTC: this._initAsset('BTC', 'Bitcoin', 'Crypto'),
+      ETH: this._initAsset('ETH', 'Ethereum', 'Crypto'),
+      SOL: this._initAsset('SOL', 'Solana', 'Crypto'),
+      XRP: this._initAsset('XRP', 'XRP', 'Crypto'),
+      NVDA: this._initAsset('NVDA', 'Nvidia Corp.', 'Stock'),
+      PLTR: this._initAsset('PLTR', 'Palantir Tech.', 'Stock'),
+      AMD: this._initAsset('AMD', 'AMD Inc.', 'Stock'),
+      META: this._initAsset('META', 'Meta Platforms', 'Stock'),
+      TSLA: this._initAsset('TSLA', 'Tesla Inc.', 'Stock'),
       'XAU/USD': this._initAsset('XAU/USD', 'Gold Spot / Futures', 'Commodity'),
+      'XAG/USD': this._initAsset('XAG/USD', 'Silver Spot / Futures', 'Commodity'),
     };
     this.globalSentiment = {
       fearGreedValue: null,
@@ -112,8 +126,12 @@ export class MarketFeedHub {
       this.fetchAll1hCandles(),
       this.fetchFuturesDerivatives(),
       this.fetchYahooAsset('NVDA', 'NVDA'),
+      this.fetchYahooAsset('PLTR', 'PLTR'),
+      this.fetchYahooAsset('AMD', 'AMD'),
+      this.fetchYahooAsset('META', 'META'),
       this.fetchYahooAsset('TSLA', 'TSLA'),
       this.fetchYahooAsset('GC=F', 'XAU/USD'),
+      this.fetchYahooAsset('SI=F', 'XAG/USD'),
       this.fetchBenchmarks(),
       this.fetchDailyModelBars(),
       this.fetchFearGreed(),
@@ -123,13 +141,17 @@ export class MarketFeedHub {
 
     this.connectCryptoWs();
 
-    // Periodic polling
+    // Periodic polling (20s for 7 Yahoo tickers to stay comfortably under rate limits)
     this.intervals.push(
       setInterval(() => {
         this.fetchYahooAsset('NVDA', 'NVDA');
+        this.fetchYahooAsset('PLTR', 'PLTR');
+        this.fetchYahooAsset('AMD', 'AMD');
+        this.fetchYahooAsset('META', 'META');
         this.fetchYahooAsset('TSLA', 'TSLA');
         this.fetchYahooAsset('GC=F', 'XAU/USD');
-      }, 12000)
+        this.fetchYahooAsset('SI=F', 'XAG/USD');
+      }, 20000)
     );
 
     this.intervals.push(
@@ -198,10 +220,14 @@ export class MarketFeedHub {
   _connectBinanceWs() {
     const streams = [
       'btcusdt@aggTrade',
+      'ethusdt@aggTrade',
       'solusdt@aggTrade',
+      'xrpusdt@aggTrade',
       'paxgusdt@aggTrade',
       'btcusdt@depth20@1000ms',
+      'ethusdt@depth20@1000ms',
       'solusdt@depth20@1000ms',
+      'xrpusdt@depth20@1000ms',
       'paxgusdt@depth20@1000ms',
     ].join('/');
 
@@ -222,7 +248,9 @@ export class MarketFeedHub {
 
         let targetSymbol = null;
         if (stream.startsWith('btcusdt')) targetSymbol = 'BTC';
+        else if (stream.startsWith('ethusdt')) targetSymbol = 'ETH';
         else if (stream.startsWith('solusdt')) targetSymbol = 'SOL';
+        else if (stream.startsWith('xrpusdt')) targetSymbol = 'XRP';
         else if (stream.startsWith('paxgusdt')) targetSymbol = 'XAU/USD';
         if (!targetSymbol) return;
 
@@ -277,7 +305,7 @@ export class MarketFeedHub {
       ws.send(
         JSON.stringify({
           type: 'subscribe',
-          product_ids: ['BTC-USD', 'SOL-USD'],
+          product_ids: ['BTC-USD', 'ETH-USD', 'SOL-USD', 'XRP-USD'],
           channels: ['matches', 'ticker'],
         })
       );
@@ -287,7 +315,16 @@ export class MarketFeedHub {
       try {
         const msg = JSON.parse(raw.toString());
         const pid = msg.product_id;
-        const targetSymbol = pid === 'BTC-USD' ? 'BTC' : pid === 'SOL-USD' ? 'SOL' : null;
+        const targetSymbol =
+          pid === 'BTC-USD'
+            ? 'BTC'
+            : pid === 'ETH-USD'
+            ? 'ETH'
+            : pid === 'SOL-USD'
+            ? 'SOL'
+            : pid === 'XRP-USD'
+            ? 'XRP'
+            : null;
         if (!targetSymbol) return;
 
         if (msg.type === 'match' || msg.type === 'last_match') {
@@ -398,7 +435,7 @@ export class MarketFeedHub {
 
   async fetchKrakenCrossVenue() {
     try {
-      const res = await fetch(`${KRAKEN_TICKER}?pair=XBTUSD,SOLUSD`, {
+      const res = await fetch(`${KRAKEN_TICKER}?pair=XBTUSD,ETHUSD,SOLUSD,XRPUSD`, {
         headers: { 'User-Agent': 'MoonTradeDesk/1.0' },
       });
       if (!res.ok) return;
@@ -406,7 +443,9 @@ export class MarketFeedHub {
       const result = json?.result || {};
       const pairs = [
         ['BTC', result.XXBTZUSD || result.XBTUSD],
+        ['ETH', result.XETHZUSD || result.ETHUSD],
         ['SOL', result.SOLUSD],
+        ['XRP', result.XXRPZUSD || result.XRPUSD],
       ];
       for (const [sym, info] of pairs) {
         const kPrice = info?.c?.[0] ? parseFloat(info.c[0]) : null;
@@ -433,16 +472,22 @@ export class MarketFeedHub {
     if (this.cryptoProvider === 'coinbase') {
       await Promise.allSettled([
         this._fetchCoinbaseCandlesAndBook('BTC-USD', 'BTC'),
+        this._fetchCoinbaseCandlesAndBook('ETH-USD', 'ETH'),
         this._fetchCoinbaseCandlesAndBook('SOL-USD', 'SOL'),
+        this._fetchCoinbaseCandlesAndBook('XRP-USD', 'XRP'),
       ]);
       return;
     }
 
     await Promise.allSettled([
       this._fetchBinanceKlines('BTCUSDT', 'BTC'),
+      this._fetchBinanceKlines('ETHUSDT', 'ETH'),
       this._fetchBinanceKlines('SOLUSDT', 'SOL'),
+      this._fetchBinanceKlines('XRPUSDT', 'XRP'),
       this._fetchBinance24h('BTCUSDT', 'BTC'),
+      this._fetchBinance24h('ETHUSDT', 'ETH'),
       this._fetchBinance24h('SOLUSDT', 'SOL'),
+      this._fetchBinance24h('XRPUSDT', 'XRP'),
     ]);
   }
 
@@ -575,7 +620,9 @@ export class MarketFeedHub {
     try {
       for (const [fSym, target] of [
         ['BTCUSDT', 'BTC'],
+        ['ETHUSDT', 'ETH'],
         ['SOLUSDT', 'SOL'],
+        ['XRPUSDT', 'XRP'],
       ]) {
         const asset = this.assets[target];
         const [premRes, oiRes, lsRes] = await Promise.allSettled([
@@ -666,7 +713,7 @@ export class MarketFeedHub {
       const prevClose = meta.chartPreviousClose ?? meta.previousClose ?? lastBarClose ?? asset.price;
 
       // Determine market state cleanly first so we pick the right live price
-      if (targetSymbol === 'XAU/USD') {
+      if (targetSymbol === 'XAU/USD' || targetSymbol === 'XAG/USD') {
         asset.marketState = 'LIVE SPOT';
       } else {
         const now = Math.floor(Date.now() / 1000);
@@ -691,10 +738,15 @@ export class MarketFeedHub {
           ? meta.regularMarketPrice ?? lastBarClose ?? asset.price
           : lastBarClose ?? hlData?.oraclePx ?? meta.regularMarketPrice ?? asset.price;
 
-      if (targetSymbol === 'XAU/USD' && hlData?.oraclePx > 0 && lastBarClose > 0) {
+      if (
+        (targetSymbol === 'XAU/USD' || targetSymbol === 'XAG/USD') &&
+        hlData?.oraclePx > 0 &&
+        lastBarClose > 0
+      ) {
         const futuresBasis = lastBarClose - hlData.oraclePx;
-        // Rebase GC=F futures candles to Spot XAU/USD so chart & TP/SL match spot
-        if (Math.abs(futuresBasis) < 150) {
+        const maxBasis = targetSymbol === 'XAU/USD' ? 150 : 5;
+        // Rebase futures candles to Spot using Hyperliquid oracle so chart & TP/SL match spot
+        if (Math.abs(futuresBasis) < maxBasis) {
           asset.candles = asset.candles.map((c) => ({
             ...c,
             open: Number((c.open - futuresBasis).toFixed(2)),
@@ -775,10 +827,16 @@ export class MarketFeedHub {
   async fetchAll1hCandles() {
     await Promise.allSettled([
       this._fetchCrypto1h('BTCUSDT', 'BTC-USD', 'BTC'),
+      this._fetchCrypto1h('ETHUSDT', 'ETH-USD', 'ETH'),
       this._fetchCrypto1h('SOLUSDT', 'SOL-USD', 'SOL'),
+      this._fetchCrypto1h('XRPUSDT', 'XRP-USD', 'XRP'),
       this._fetchYahoo1h('NVDA', 'NVDA'),
+      this._fetchYahoo1h('PLTR', 'PLTR'),
+      this._fetchYahoo1h('AMD', 'AMD'),
+      this._fetchYahoo1h('META', 'META'),
       this._fetchYahoo1h('TSLA', 'TSLA'),
       this._fetchYahoo1h('GC=F', 'XAU/USD'),
+      this._fetchYahoo1h('SI=F', 'XAG/USD'),
     ]);
   }
 
@@ -856,10 +914,16 @@ export class MarketFeedHub {
   async fetchAllNews() {
     await Promise.allSettled([
       this._fetchYahooNews('NVDA', 'NVDA'),
+      this._fetchYahooNews('PLTR', 'PLTR'),
+      this._fetchYahooNews('AMD', 'AMD'),
+      this._fetchYahooNews('META', 'META'),
       this._fetchYahooNews('TSLA', 'TSLA'),
       this._fetchYahooNews('XAU/USD', 'GC=F'),
+      this._fetchYahooNews('XAG/USD', 'SI=F'),
       this._fetchGoogleRssNews('BTC', 'Bitcoin BTC price market'),
+      this._fetchGoogleRssNews('ETH', 'Ethereum ETH price market'),
       this._fetchGoogleRssNews('SOL', 'Solana SOL crypto price'),
+      this._fetchGoogleRssNews('XRP', 'XRP Ripple crypto price'),
     ]);
   }
 
@@ -1003,14 +1067,20 @@ export class MarketFeedHub {
       }
     };
 
-    const [nvda, tsla, qqq, spy, vix] = await Promise.all([
+    const [nvda, pltr, amd, meta, tsla, qqq, spy, vix] = await Promise.all([
       fetchOne('NVDA'),
+      fetchOne('PLTR'),
+      fetchOne('AMD'),
+      fetchOne('META'),
       fetchOne('TSLA'),
       fetchOne('QQQ'),
       fetchOne('SPY'),
       fetchOne('^VIX'),
     ]);
     if (nvda.length) this.assets.NVDA.dailyCandles = nvda;
+    if (pltr.length) this.assets.PLTR.dailyCandles = pltr;
+    if (amd.length) this.assets.AMD.dailyCandles = amd;
+    if (meta.length) this.assets.META.dailyCandles = meta;
     if (tsla.length) this.assets.TSLA.dailyCandles = tsla;
     if (qqq.length) this.dailyBenchmarks.QQQ = qqq;
     if (spy.length) this.dailyBenchmarks.SPY = spy;

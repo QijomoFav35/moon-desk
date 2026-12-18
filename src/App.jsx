@@ -21,14 +21,26 @@ import {
   requestAlertPermission,
 } from './utils/alerts';
 
-const TICKER_ORDER = ['NVDA', 'TSLA', 'SOL', 'BTC', 'XAU/USD'];
+const TICKER_ORDER = [
+  'BTC',
+  'ETH',
+  'SOL',
+  'XRP',
+  'NVDA',
+  'PLTR',
+  'AMD',
+  'META',
+  'TSLA',
+  'XAU/USD',
+  'XAG/USD',
+];
 const JOURNAL_STORAGE_KEY = 'moon_trade_desk_paper_trades_v1';
 const SNAPSHOT_CACHE_KEY = 'moon_desk_snapshot_cache_v1';
 const PREFS_STORAGE_KEY = 'moon_desk_prefs_v1';
 const ALERT_COOLDOWN_MS = 5 * 60 * 1000;
 
 const DEFAULT_PREFS = {
-  assets: ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD'],
+  assets: TICKER_ORDER,
   riskPct: 1,
   accountSize: 1000,
   exchange: 'moon',

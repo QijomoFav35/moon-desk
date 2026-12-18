@@ -146,22 +146,44 @@ export class TrendsEngine {
   }
 
   async refreshAll(getSnapshotFn) {
-    const [btcD, solD, nvdaD, tslaD, goldD, btcH, solH, nvdaH, tslaH, goldH] =
-      await Promise.all([
-        this._fetchDailyBinance('BTCUSDT', 'BTC-USD'),
-        this._fetchDailyBinance('SOLUSDT', 'SOL-USD'),
-        this._fetchYahoo('NVDA', '1d', '6mo'),
-        this._fetchYahoo('TSLA', '1d', '6mo'),
-        this._fetchYahoo('GC=F', '1d', '6mo'),
-        this._fetchHourlyCrypto('BTCUSDT', 'BTC-USD'),
-        this._fetchHourlyCrypto('SOLUSDT', 'SOL-USD'),
-        this._fetchYahoo('NVDA', '60m', '1mo'),
-        this._fetchYahoo('TSLA', '60m', '1mo'),
-        this._fetchYahoo('GC=F', '60m', '1mo'),
-      ]);
+    const [
+      btcD, ethD, solD, xrpD, nvdaD, pltrD, amdD, metaD, tslaD, goldD, silverD,
+      btcH, ethH, solH, xrpH, nvdaH, pltrH, amdH, metaH, tslaH, goldH, silverH,
+    ] = await Promise.all([
+      this._fetchDailyBinance('BTCUSDT', 'BTC-USD'),
+      this._fetchDailyBinance('ETHUSDT', 'ETH-USD'),
+      this._fetchDailyBinance('SOLUSDT', 'SOL-USD'),
+      this._fetchDailyBinance('XRPUSDT', 'XRP-USD'),
+      this._fetchYahoo('NVDA', '1d', '6mo'),
+      this._fetchYahoo('PLTR', '1d', '6mo'),
+      this._fetchYahoo('AMD', '1d', '6mo'),
+      this._fetchYahoo('META', '1d', '6mo'),
+      this._fetchYahoo('TSLA', '1d', '6mo'),
+      this._fetchYahoo('GC=F', '1d', '6mo'),
+      this._fetchYahoo('SI=F', '1d', '6mo'),
+      this._fetchHourlyCrypto('BTCUSDT', 'BTC-USD'),
+      this._fetchHourlyCrypto('ETHUSDT', 'ETH-USD'),
+      this._fetchHourlyCrypto('SOLUSDT', 'SOL-USD'),
+      this._fetchHourlyCrypto('XRPUSDT', 'XRP-USD'),
+      this._fetchYahoo('NVDA', '60m', '1mo'),
+      this._fetchYahoo('PLTR', '60m', '1mo'),
+      this._fetchYahoo('AMD', '60m', '1mo'),
+      this._fetchYahoo('META', '60m', '1mo'),
+      this._fetchYahoo('TSLA', '60m', '1mo'),
+      this._fetchYahoo('GC=F', '60m', '1mo'),
+      this._fetchYahoo('SI=F', '60m', '1mo'),
+    ]);
 
-    this.dailyHistory = { BTC: btcD, SOL: solD, NVDA: nvdaD, TSLA: tslaD, 'XAU/USD': goldD };
-    this.hourlyHistory = { BTC: btcH, SOL: solH, NVDA: nvdaH, TSLA: tslaH, 'XAU/USD': goldH };
+    this.dailyHistory = {
+      BTC: btcD, ETH: ethD, SOL: solD, XRP: xrpD,
+      NVDA: nvdaD, PLTR: pltrD, AMD: amdD, META: metaD, TSLA: tslaD,
+      'XAU/USD': goldD, 'XAG/USD': silverD,
+    };
+    this.hourlyHistory = {
+      BTC: btcH, ETH: ethH, SOL: solH, XRP: xrpH,
+      NVDA: nvdaH, PLTR: pltrH, AMD: amdH, META: metaH, TSLA: tslaH,
+      'XAU/USD': goldH, 'XAG/USD': silverH,
+    };
 
     const snap = getSnapshotFn ? getSnapshotFn() : { assets: {} };
     this.latestTrends = this.computeTrends(snap.assets || {});
@@ -173,7 +195,7 @@ export class TrendsEngine {
     const todayDow = new Date().getDay();
     const todayName = WEEKDAYS[todayDow];
 
-    for (const sym of ['BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD']) {
+    for (const sym of ['BTC', 'ETH', 'SOL', 'XRP', 'NVDA', 'PLTR', 'AMD', 'META', 'TSLA', 'XAU/USD', 'XAG/USD']) {
       const daily = this.dailyHistory[sym] || [];
       const hourly = this.hourlyHistory[sym] || [];
       const live = liveAssets[sym] || {};
@@ -276,8 +298,8 @@ export class TrendsEngine {
         }
       }
 
-      // 3. Equity Overnight Gap Behavior (NVDA & TSLA: small gaps fill vs large gaps run)
-      if ((sym === 'NVDA' || sym === 'TSLA') && daily.length >= 30) {
+      // 3. Equity Overnight Gap Behavior (stocks: small gaps fill vs large gaps run)
+      if (['NVDA', 'PLTR', 'AMD', 'META', 'TSLA'].includes(sym) && daily.length >= 30) {
         let smallGaps = 0;
         let smallFills = 0;
         let bigGaps = 0;

@@ -4,10 +4,16 @@ import { calculatePosition } from '../shared/fees.js';
 
 const ASSET_RISK_DEFAULTS = {
   BTC: { minStopPct: 0.75, minTargetPct: 2.0, rr: 2.6, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 15 },
+  ETH: { minStopPct: 0.8, minTargetPct: 2.2, rr: 2.7, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 15 },
   SOL: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 12 },
+  XRP: { minStopPct: 0.9, minTargetPct: 2.5, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 12 },
   NVDA: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
+  PLTR: { minStopPct: 0.95, minTargetPct: 2.6, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
+  AMD: { minStopPct: 0.9, minTargetPct: 2.5, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
+  META: { minStopPct: 0.8, minTargetPct: 2.2, rr: 2.7, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
   TSLA: { minStopPct: 0.9, minTargetPct: 2.5, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
   'XAU/USD': { minStopPct: 0.5, minTargetPct: 1.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 20 },
+  'XAG/USD': { minStopPct: 0.7, minTargetPct: 2.0, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 15 },
 };
 
 // Pin active directional setups in memory until they expire, hit stop/target, or get blocked by Avoid.

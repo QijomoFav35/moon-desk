@@ -8,28 +8,41 @@ export const EXCHANGES = [
 export function getExchangeUrl(exchangeId, asset) {
   const sym = asset.toUpperCase();
   if (exchangeId === 'hyperliquid') {
-    if (sym === 'BTC' || sym === 'SOL') return `https://app.hyperliquid.xyz/trade/${sym}`;
-    if (sym === 'NVDA') return 'https://app.hyperliquid.xyz/trade/xyz:NVDA';
-    if (sym === 'TSLA') return 'https://app.hyperliquid.xyz/trade/xyz:TSLA';
-    return 'https://app.hyperliquid.xyz/trade/xyz:GOLD';
+    if (['BTC', 'ETH', 'SOL', 'XRP'].includes(sym)) {
+      return `https://app.hyperliquid.xyz/trade/${sym}`;
+    }
+    if (sym === 'XAU/USD') return 'https://app.hyperliquid.xyz/trade/xyz:GOLD';
+    if (sym === 'XAG/USD') return 'https://app.hyperliquid.xyz/trade/xyz:SILVER';
+    return `https://app.hyperliquid.xyz/trade/xyz:${sym}`;
   }
   if (exchangeId === 'coinbase') {
-    if (sym === 'BTC') return 'https://www.coinbase.com/advanced-trade/spot/BTC-USD';
-    if (sym === 'SOL') return 'https://www.coinbase.com/advanced-trade/spot/SOL-USD';
+    if (['BTC', 'ETH', 'SOL', 'XRP'].includes(sym)) {
+      return `https://www.coinbase.com/advanced-trade/spot/${sym}-USD`;
+    }
     return 'https://www.coinbase.com/markets';
   }
   if (exchangeId === 'binance') {
-    if (sym === 'BTC') return 'https://www.binance.com/en/trade/BTC_USDT';
-    if (sym === 'SOL') return 'https://www.binance.com/en/trade/SOL_USDT';
+    if (['BTC', 'ETH', 'SOL', 'XRP'].includes(sym)) {
+      return `https://www.binance.com/en/trade/${sym}_USDT`;
+    }
     if (sym === 'XAU/USD') return 'https://www.binance.com/en/trade/PAXG_USDT';
     return 'https://www.binance.com/en/markets';
   }
   // Default: Moon.com
-  if (sym === 'NVDA') return 'https://moon.com/stocks/nvda';
-  if (sym === 'TSLA') return 'https://moon.com/stocks/tsla';
-  if (sym === 'XAU/USD') return 'https://moon.com/commodities/gold';
-  if (sym === 'SOL') return 'https://moon.com/crypto/sol';
-  return 'https://moon.com/crypto/btc';
+  const moonMap = {
+    BTC: 'https://moon.com/crypto/bitcoin',
+    ETH: 'https://moon.com/crypto/ethereum',
+    SOL: 'https://moon.com/crypto/solana',
+    XRP: 'https://moon.com/crypto/xrp',
+    NVDA: 'https://moon.com/stocks/nvda',
+    PLTR: 'https://moon.com/stocks/pltr',
+    AMD: 'https://moon.com/stocks/amd',
+    META: 'https://moon.com/stocks/meta',
+    TSLA: 'https://moon.com/stocks/tsla',
+    'XAU/USD': 'https://moon.com/commodities/gold',
+    'XAG/USD': 'https://moon.com/commodities/silver',
+  };
+  return moonMap[sym] || 'https://moon.com/crypto/bitcoin';
 }
 
 export function getExchangeLabel(exchangeId) {

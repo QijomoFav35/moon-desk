@@ -5,18 +5,30 @@ const HL_LEADERBOARD_URL = 'https://stats-data.hyperliquid.xyz/Mainnet/leaderboa
 
 const HL_SYMBOL_MAP = {
   BTC: { dex: null, coin: 'BTC' },
+  ETH: { dex: null, coin: 'ETH' },
   SOL: { dex: null, coin: 'SOL' },
+  XRP: { dex: null, coin: 'XRP' },
   NVDA: { dex: 'xyz', coin: 'xyz:NVDA' },
+  PLTR: { dex: 'xyz', coin: 'xyz:PLTR' },
+  AMD: { dex: 'xyz', coin: 'xyz:AMD' },
+  META: { dex: 'xyz', coin: 'xyz:META' },
   TSLA: { dex: 'xyz', coin: 'xyz:TSLA' },
   'XAU/USD': { dex: 'xyz', coin: 'xyz:GOLD' },
+  'XAG/USD': { dex: 'xyz', coin: 'xyz:SILVER' },
 };
 
 const COIN_TO_DESK = {
   BTC: 'BTC',
+  ETH: 'ETH',
   SOL: 'SOL',
+  XRP: 'XRP',
   'xyz:NVDA': 'NVDA',
+  'xyz:PLTR': 'PLTR',
+  'xyz:AMD': 'AMD',
+  'xyz:META': 'META',
   'xyz:TSLA': 'TSLA',
   'xyz:GOLD': 'XAU/USD',
+  'xyz:SILVER': 'XAG/USD',
 };
 
 async function hlPost(body) {

@@ -3,10 +3,16 @@ import { EXCHANGES } from '../utils/exchanges';
 
 const ALL_ASSETS = [
   { id: 'BTC', label: 'BTC (Bitcoin)' },
+  { id: 'ETH', label: 'ETH (Ethereum)' },
   { id: 'SOL', label: 'SOL (Solana)' },
+  { id: 'XRP', label: 'XRP (Ripple)' },
   { id: 'NVDA', label: 'NVDA (Nvidia)' },
+  { id: 'PLTR', label: 'PLTR (Palantir)' },
+  { id: 'AMD', label: 'AMD' },
+  { id: 'META', label: 'META' },
   { id: 'TSLA', label: 'TSLA (Tesla)' },
   { id: 'XAU/USD', label: 'XAU/USD (Gold)' },
+  { id: 'XAG/USD', label: 'XAG/USD (Silver)' },
 ];
 
 const RISK_OPTIONS = [0.5, 1, 2];

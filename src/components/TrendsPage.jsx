@@ -2,7 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, RefreshCw, TrendingUp } from 'lucide-react';
 import { fmtTime } from '../utils/format';
 
-const FILTER_TABS = ['ALL', 'ACTIVE', 'BTC', 'SOL', 'NVDA', 'TSLA', 'XAU/USD'];
+const FILTER_TABS = [
+  'ALL',
+  'ACTIVE',
+  'BTC',
+  'ETH',
+  'SOL',
+  'XRP',
+  'NVDA',
+  'PLTR',
+  'AMD',
+  'META',
+  'TSLA',
+  'XAU/USD',
+  'XAG/USD',
+];
 
 export default function TrendsPage({ onBack }) {
   const [data, setData] = useState(null);

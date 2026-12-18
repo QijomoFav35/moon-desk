@@ -76,7 +76,7 @@ export class EventGuardService {
   }
 
   async refreshEarnings() {
-    const stocks = ['NVDA', 'TSLA'];
+    const stocks = ['NVDA', 'PLTR', 'AMD', 'META', 'TSLA'];
     for (const sym of stocks) {
       try {
         const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(
