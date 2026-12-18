@@ -13,7 +13,8 @@
     "build": "vite build",
     "start": "node server/index.js",
     "verify": "node scripts/verify-desk.mjs",
-    "test": "node scripts/verify-risk.mjs && vite build --configLoader native --ssr src/App.jsx --outDir node_modules/.cache/desk && node scripts/verify-views.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "npm run typecheck && tsc src/chartTime.ts --target es2022 --module commonjs --rootDir . --outDir node_modules/.cache/clock && node scripts/verify-risk.mjs && vite build --configLoader native --ssr src/App.jsx --outDir node_modules/.cache/desk && node scripts/verify-views.mjs",
     "research": "node scripts/walk-forward.mjs"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "typescript": "^5.9.3",
     "vite": "^6.0.7"
   }
 }

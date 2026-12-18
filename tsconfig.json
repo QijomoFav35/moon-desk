@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "shared/contracts.ts",
+    "shared/risk.js",
+    "shared/fees.js",
+    "shared/analytics.js",
+    "src/chartTime.ts"
+  ]
+}

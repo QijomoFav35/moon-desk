@@ -12,6 +12,9 @@ const ROI_FEE_CURVE = [
   { movePct: 25.0, feePct: 15.1 },
 ];
 
+/**
+ * @param {number} underlyingMovePct
+ */
 export function estimateRoiFeePct(underlyingMovePct) {
   const absMove = Math.abs(underlyingMovePct);
   if (absMove <= ROI_FEE_CURVE[0].movePct) return ROI_FEE_CURVE[0].feePct;
@@ -31,6 +34,9 @@ export function estimateRoiFeePct(underlyingMovePct) {
   return 21.22;
 }
 
+/**
+ * @param {{entryPrice:number,direction:'UP'|'DOWN',wagerUsd:number,leverage:number,stopMovePct:number,targetMovePct:number}} input
+ */
 export function calculatePosition({
   entryPrice,
   direction,

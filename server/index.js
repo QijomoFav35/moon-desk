@@ -441,16 +441,27 @@ if (fs.existsSync(DIST_DIR)) {
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
+// Share serialized frames between subscribers. Reuse a frame for at most one second.
+let frame = null;
+let frameAt = 0;
+function getFrame() {
+  const now = Date.now();
+  if (!frame || now - frameAt >= 1000) {
+    frame = JSON.stringify(buildFullPayload(100));
+    frameAt = now;
+  }
+  return frame;
+}
+
 wss.on('connection', (ws) => {
-  ws.send(JSON.stringify(buildFullPayload(100)));
+  ws.send(getFrame());
 });
 
 setInterval(() => {
-  const payload = buildFullPayload(100);
   if (wss.clients.size > 0) {
-    const serialized = JSON.stringify(payload);
+    const serialized = getFrame();
     for (const client of wss.clients) {
-      if (client.readyState === 1) {
+      if (client.readyState === 1 && client.bufferedAmount < 1048576) {
         client.send(serialized);
       }
     }

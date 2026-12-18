@@ -11,32 +11,16 @@ function computeEMA(values, period) {
   return res;
 }
 
-function aggregateCandles(rawCandles, groupSize) {
-  if (!rawCandles?.length || groupSize <= 1) return rawCandles || [];
-  const out = [];
-  for (let i = 0; i < rawCandles.length; i += groupSize) {
-    const chunk = rawCandles.slice(i, i + groupSize);
-    if (!chunk.length) continue;
-    out.push({
-      ts: chunk[0].ts,
-      open: chunk[0].open,
-      high: Math.max(...chunk.map((c) => c.high)),
-      low: Math.min(...chunk.map((c) => c.low)),
-      close: chunk[chunk.length - 1].close,
-      volume: chunk.reduce((s, c) => s + (c.volume || 0), 0),
-    });
-  }
-  return out;
-}
+import {groupBars,candleAt} from '../chartTime';
 
 const TF_OPTIONS = [
   { key: '5m', group: 1 },
   { key: '15m', group: 3 },
   { key: '30m', group: 6 },
-  { key: '1h', group: 0 },
+  { key: '1h', group: 12 },
 ];
 
-export default function PriceChart({ asset, opportunity, customSetup, preview }) {
+export default function PriceChart({ asset, opportunity, customSetup, preview, linked = false }) {
   const canvasRef = useRef(null);
   const [timeframe, setTimeframe] = useState('5m');
   const [width,resize] = useState(0);
@@ -47,15 +31,28 @@ export default function PriceChart({ asset, opportunity, customSetup, preview })
     observer.observe(canvas);
     return () => observer.disconnect();
   }, []);
-  const [hoverIdx, setHoverIdx] = useState(null);
+  const channel = useRef(null);
+  const [hoverTime, setHoverTime] = useState(null);
+  useEffect(()=>{
+    if (!linked || !window.BroadcastChannel) return;
+    const bus = new BroadcastChannel('desk-chart-time');
+    channel.current = bus;
+    bus.onmessage = e => setHoverTime(Number.isFinite(e.data) ? e.data : null);
+    return ()=>{bus.postMessage(null);bus.close();channel.current=null;};
+  },[linked]);
+  const point = time => {
+    setHoverTime(time);
+    channel.current?.postMessage(time);
+  };
 
   const candles = useMemo(() => {
     if (timeframe === '1h' && asset?.candles1h?.length) {
       return asset.candles1h.slice(-48);
     }
     const tf = TF_OPTIONS.find((t) => t.key === timeframe) || TF_OPTIONS[0];
-    return aggregateCandles(asset?.candles || [], tf.group).slice(-60);
+    return groupBars(asset?.candles || [], tf.group).slice(-60);
   }, [asset?.candles, asset?.candles1h, timeframe]);
+  const hoverIdx = candleAt(candles,hoverTime,TF_OPTIONS.find(t=>t.key===timeframe).group*300000);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -372,14 +369,14 @@ export default function PriceChart({ asset, opportunity, customSetup, preview })
     const x = e.clientX - rect.left - 8;
     const plotW = rect.width - 131;
     if (x < 0 || x > plotW) {
-      setHoverIdx(null);
+      point(null);
       return;
     }
     const idx = Math.min(
       candles.length - 1,
       Math.max(0, Math.floor((x / plotW) * candles.length))
     );
-    setHoverIdx(idx);
+    point(candles[idx].ts);
   };
 
   const ind = opportunity?.indicators || {};
@@ -441,7 +438,7 @@ export default function PriceChart({ asset, opportunity, customSetup, preview })
       <div
         className="chart-canvas-wrap"
         onMouseMove={handleMouseMove}
-        onMouseLeave={() => setHoverIdx(null)}
+        onMouseLeave={() => point(null)}
       >
         <canvas ref={canvasRef} />
       </div>

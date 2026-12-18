@@ -151,8 +151,23 @@ export default function App() {
   }, [snapshot?.assets?.BTC?.clockOffsetMs, Boolean(snapshot?.receivedOnClient)]);
 
   useEffect(() => {
+    const onStorage = e => {
+      if (e.key !== JOURNAL_STORAGE_KEY || !e.newValue) return;
+      try {
+        const next = JSON.parse(e.newValue);
+        if (Array.isArray(next)) setTrades(next);
+      } catch { /* Ignore malformed storage events. */ }
+    };
+    window.addEventListener('storage',onStorage);
+    return ()=>window.removeEventListener('storage',onStorage);
+  },[]);
+
+  useEffect(() => {
     try {
-      localStorage.setItem(JOURNAL_STORAGE_KEY, JSON.stringify(trades));
+      const serialized = JSON.stringify(trades);
+      if (localStorage.getItem(JOURNAL_STORAGE_KEY) !== serialized) {
+        localStorage.setItem(JOURNAL_STORAGE_KEY,serialized);
+      }
     } catch {
       // ignore
     }
