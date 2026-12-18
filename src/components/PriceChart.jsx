@@ -454,20 +454,24 @@ export default function PriceChart({ asset, opportunity, customSetup }) {
               : 'Neutral'}
           </span>
         </div>
-        <div className="metric-cell">
-          <span className="metric-label">
-            {asset.assetClass === 'Crypto' ? 'Funding' : 'Session RVOL'}
-          </span>
-          <span className="metric-val mono">
-            {asset.assetClass === 'Crypto'
-              ? ind.fundingRatePct != null
-                ? `${ind.fundingRatePct}%`
-                : '—'
-              : asset.rvol != null
-              ? `${asset.rvol}x`
-              : '—'}
-          </span>
-        </div>
+        {(() => {
+          const isCrypto = asset.assetClass === 'Crypto';
+          const fundingVal = ind.fundingRatePct ?? asset.hyperliquid?.funding1hPct ?? null;
+          const valStr = isCrypto
+            ? fundingVal != null
+              ? `${fundingVal}%`
+              : null
+            : asset.rvol != null
+            ? `${asset.rvol}x`
+            : null;
+          if (!valStr) return null;
+          return (
+            <div className="metric-cell">
+              <span className="metric-label">{isCrypto ? 'Funding (1h)' : 'Session RVOL'}</span>
+              <span className="metric-val mono">{valStr}</span>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

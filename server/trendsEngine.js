@@ -191,7 +191,8 @@ export class TrendsEngine {
             sameDay.reduce((s, b) => s + ((b.close - b.open) / b.open) * 100, 0) /
             sameDay.length;
 
-          if (hitRate >= 58) {
+          const positiveExp = isUp ? avgRet > 0 : avgRet < 0;
+          if (hitRate >= 58 && positiveExp) {
             trends.push({
               id: `${sym}-weekday-${todayDow}`,
               asset: sym,
@@ -230,7 +231,8 @@ export class TrendsEngine {
           const hits = isCont ? contHits : fadeHits;
           const hitRate = Math.round((hits / bigUpNext.length) * 100);
           const avgNext = bigUpNext.reduce((a, b) => a + b, 0) / bigUpNext.length;
-          if (hitRate >= 56) {
+          const positiveExp = isCont ? avgNext > 0 : avgNext < 0;
+          if (hitRate >= 56 && positiveExp) {
             trends.push({
               id: `${sym}-post-big-up`,
               asset: sym,
@@ -254,7 +256,8 @@ export class TrendsEngine {
           const hits = isBounce ? bounceHits : dropHits;
           const hitRate = Math.round((hits / bigDownNext.length) * 100);
           const avgNext = bigDownNext.reduce((a, b) => a + b, 0) / bigDownNext.length;
-          if (hitRate >= 56) {
+          const positiveExp = isBounce ? avgNext > 0 : avgNext < 0;
+          if (hitRate >= 56 && positiveExp) {
             trends.push({
               id: `${sym}-post-big-down`,
               asset: sym,
@@ -352,7 +355,7 @@ export class TrendsEngine {
           const bounces = oversoldNext.filter((r) => r > 0).length;
           const hitRate = Math.round((bounces / oversoldNext.length) * 100);
           const avgRet = oversoldNext.reduce((a, b) => a + b, 0) / oversoldNext.length;
-          if (hitRate >= 56) {
+          if (hitRate >= 56 && avgRet > 0) {
             trends.push({
               id: `${sym}-1h-oversold`,
               asset: sym,
@@ -373,7 +376,7 @@ export class TrendsEngine {
           const drops = overboughtNext.filter((r) => r < 0).length;
           const hitRate = Math.round((drops / overboughtNext.length) * 100);
           const avgRet = overboughtNext.reduce((a, b) => a + b, 0) / overboughtNext.length;
-          if (hitRate >= 56) {
+          if (hitRate >= 56 && avgRet < 0) {
             trends.push({
               id: `${sym}-1h-overbought`,
               asset: sym,

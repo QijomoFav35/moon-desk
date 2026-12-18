@@ -258,18 +258,29 @@ export default function OpportunityFeed({
                   </div>
                 </div>
 
-                {sizing && (
-                  <div className="opp-sizing">
-                    Risking <strong>{prefs.riskPct}%</strong> of{' '}
-                    <strong>${Number(prefs.accountSize).toLocaleString()}</strong> →{' '}
-                    {isLong ? 'buy' : 'short'}{' '}
-                    <strong>${sizing.positionUsd.toLocaleString()} worth</strong>
-                  </div>
-                )}
+                {sizing && (() => {
+                  const targetMovePct =
+                    s.entry > 0 ? Math.abs((s.target - s.entry) / s.entry) : 0;
+                  const estTargetUsd = Math.round(sizing.positionUsd * targetMovePct);
+                  const estRiskUsd = Math.round(
+                    (Number(prefs.accountSize || 1000) * Number(prefs.riskPct || 1)) / 100
+                  );
+                  return (
+                    <div className="opp-sizing">
+                      Risking <strong>{prefs.riskPct}%</strong> (<strong>-${estRiskUsd}</strong>) of{' '}
+                      <strong>${Number(prefs.accountSize).toLocaleString()}</strong> →{' '}
+                      {isLong ? 'buy' : 'short'}{' '}
+                      <strong>${sizing.positionUsd.toLocaleString()} worth</strong>{' '}
+                      {estTargetUsd > 0 && (
+                        <span className="text-bull mono">(Est. target +${estTargetUsd})</span>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {s.feeCheck && (
                   <div className="opp-fee-strip mono">
-                    Safe leverage: up to <strong>{s.feeCheck.safeMaxLeverage}x</strong> · Bust{' '}
+                    Max leverage ceiling: <strong>{s.feeCheck.safeMaxLeverage}x</strong> · Bust{' '}
                     <strong>{fmtPrice(s.feeCheck.bustPrice)}</strong> · Net R:R{' '}
                     <strong>1:{s.feeCheck.netRR}</strong> after fees
                   </div>

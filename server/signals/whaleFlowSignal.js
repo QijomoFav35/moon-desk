@@ -62,7 +62,13 @@ export const whaleFlowSignal = {
     }
 
     // Primary read: Hyperliquid top sharp trader positioning
-    if (sharpTotal >= 100000 && Math.abs(sharpLean) >= 15) {
+    // Require meaningful breadth (>= 5 total sharps and >= 4 on winning side, OR >= $1.5M net lean)
+    const totalSharps = (hl.sharpLongCount || 0) + (hl.sharpShortCount || 0);
+    const winningCount = sharpLean > 0 ? hl.sharpLongCount || 0 : hl.sharpShortCount || 0;
+    const netAbsUsd = Math.abs(sharpLong - sharpShort);
+    const hasBreadth = (totalSharps >= 5 && winningCount >= 4) || netAbsUsd >= 1500000;
+
+    if (sharpTotal >= 150000 && Math.abs(sharpLean) >= 18 && hasBreadth) {
       const isLong = sharpLean > 0;
       const score = Math.min(95, Math.round(48 + Math.abs(sharpLean) * 0.45));
       const countText = isLong
@@ -76,7 +82,7 @@ export const whaleFlowSignal = {
         reason: isLong
           ? `Big wallets are leaning long on ${symbol} (${countText}).`
           : `Big wallets are leaning short on ${symbol} (${countText}).`,
-        sources: this.sources,
+        sources: ['Hyperliquid Top Trader Positions'],
         timestamp: now,
         meta: { sharpLean, sharpLong, sharpShort, sharpDelta4h: hl.sharpNetDelta4hUsd || 0 },
       };

@@ -93,11 +93,11 @@ export default function TrackRecordPage({ onBack }) {
           <span className="tr-stat-val text-amber">{totals.open}</span>
         </div>
         <div className="tr-stat">
-          <span className="metric-label">Wins (Hit Target)</span>
+          <span className="metric-label">Hit Target</span>
           <span className="tr-stat-val text-bull">{totals.wins}</span>
         </div>
         <div className="tr-stat">
-          <span className="metric-label">Losses (Stopped Out)</span>
+          <span className="metric-label">Stopped Out</span>
           <span className="tr-stat-val text-bear">{totals.losses}</span>
         </div>
         <div className="tr-stat">
@@ -105,9 +105,13 @@ export default function TrackRecordPage({ onBack }) {
           <span className="tr-stat-val text-muted">{totals.expired}</span>
         </div>
         <div className="tr-stat">
-          <span className="metric-label">Win Rate</span>
+          <span className="metric-label">Closed Green</span>
           <span className="tr-stat-val">
-            {totals.winRate != null ? `${totals.winRate}%` : '—'}
+            {totals.directionalWinRate != null
+              ? `${totals.directionalWinRate}%`
+              : totals.winRate != null
+              ? `${totals.winRate}%`
+              : '—'}
           </span>
         </div>
       </div>

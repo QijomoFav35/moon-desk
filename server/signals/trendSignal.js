@@ -44,8 +44,12 @@ export const trendSignal = {
   sources: ['Binance / Coinbase 5m & 1h candles', 'Yahoo Finance intraday candles'],
 
   evaluate({ asset }) {
-    const { symbol, price, candles, candles1h, orbHigh, orbLow } = asset;
+    const { symbol, assetClass, price, candles, candles1h, orbHigh, orbLow } = asset;
     const now = Date.now();
+    const assetSources =
+      assetClass === 'Crypto'
+        ? ['Binance / Coinbase 5m & 1h candles']
+        : ['Yahoo Finance intraday candles'];
 
     if (!price || !candles || candles.length < 21) {
       return null;
@@ -75,7 +79,7 @@ export const trendSignal = {
         direction: 'avoid',
         score: 72,
         reason: `${symbol} has moved up too fast and is overbought — chasing here risks a sharp pullback.`,
-        sources: this.sources,
+        sources: assetSources,
         timestamp: now,
         meta: { rsi, vwapDiffPct: +vwapDiffPct.toFixed(2), htf },
       };
@@ -87,7 +91,7 @@ export const trendSignal = {
         direction: 'avoid',
         score: 72,
         reason: `${symbol} has dropped too fast and is oversold — shorting here risks a sharp bounce.`,
-        sources: this.sources,
+        sources: assetSources,
         timestamp: now,
         meta: { rsi, vwapDiffPct: +vwapDiffPct.toFixed(2), htf },
       };
@@ -117,9 +121,15 @@ export const trendSignal = {
 
     let reason;
     if (isLong && htf === 'long') {
-      reason = `${symbol} is trending higher on both short-term and 1-hour charts above today's average price.`;
+      reason =
+        vwapDiffPct > 0.05
+          ? `${symbol} is trending higher on both short-term and 1-hour charts above today's average price.`
+          : `${symbol} is trending higher on both short-term and 1-hour charts.`;
     } else if (!isLong && htf === 'short') {
-      reason = `${symbol} is trending lower on both short-term and 1-hour charts below today's average price.`;
+      reason =
+        vwapDiffPct < -0.05
+          ? `${symbol} is trending lower on both short-term and 1-hour charts below today's average price.`
+          : `${symbol} is trending lower on both short-term and 1-hour charts.`;
     } else if (isLong) {
       reason = `${symbol} is edging higher short-term, though the bigger 1-hour trend is not yet aligned.`;
     } else {
@@ -132,7 +142,7 @@ export const trendSignal = {
       direction,
       score,
       reason,
-      sources: this.sources,
+      sources: assetSources,
       timestamp: now,
       meta: { rsi, vwapDiffPct: +vwapDiffPct.toFixed(2), htf },
     };

@@ -3,12 +3,16 @@ import { runAllSignals } from './signals/index.js';
 import { calculatePosition } from '../shared/fees.js';
 
 const ASSET_RISK_DEFAULTS = {
-  BTC: { minStopPct: 0.75, minTargetPct: 2.0, rr: 2.6, ttlMs: 4 * 60 * 60 * 1000 },
-  SOL: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000 },
-  NVDA: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000 },
-  TSLA: { minStopPct: 0.9, minTargetPct: 2.5, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000 },
-  'XAU/USD': { minStopPct: 0.5, minTargetPct: 1.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000 },
+  BTC: { minStopPct: 0.75, minTargetPct: 2.0, rr: 2.6, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 15 },
+  SOL: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 12 },
+  NVDA: { minStopPct: 0.85, minTargetPct: 2.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
+  TSLA: { minStopPct: 0.9, minTargetPct: 2.5, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 10 },
+  'XAU/USD': { minStopPct: 0.5, minTargetPct: 1.4, rr: 2.8, ttlMs: 4 * 60 * 60 * 1000, maxLevCap: 20 },
 };
+
+// Pin active directional setups in memory until they expire, hit stop/target, or get blocked by Avoid.
+// Prevents 1.5-second Home Screen flickering and keeps Home synced with Track Record.
+const pinnedSetups = new Map();
 
 function calcAtrPct(candles, price, period = 14) {
   if (!candles || candles.length < period + 1 || !price || price <= 0) return null;
@@ -60,7 +64,7 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
 
   if (avoidSignals.length > 0) {
     const topAvoid = avoidSignals[0];
-    const expiresAt = new Date(now + 30 * 60 * 1000).toISOString();
+    const expiresAt = topAvoid.meta?.expiresAt || new Date(now + 30 * 60 * 1000).toISOString();
     return {
       id: `avoid-${asset.symbol.replace('/', '')}-${Math.floor(now / 60000)}`,
       asset: asset.symbol,
@@ -166,8 +170,9 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
   if (!validLevels) return null;
 
   // Automatic Moon.com fee & bust-price filter:
-  // Safe leverage ensures stop triggers well before the 100%/leverage bust line.
-  const safeMaxLeverage = Math.max(2, Math.min(50, Math.floor(100 / (stopPct * 1.35))));
+  // Conservative leverage ceiling ensures stop triggers well before the 100%/leverage bust line.
+  const levCap = cfg.maxLevCap || 15;
+  const safeMaxLeverage = Math.max(2, Math.min(levCap, Math.floor(100 / (stopPct * 1.5))));
   const feeSim = calculatePosition({
     entryPrice: entry,
     direction: chosenDir === 'long' ? 'UP' : 'DOWN',
@@ -232,16 +237,56 @@ export function buildSetupFromSignals({ asset, benchmarks, dailyBenchmarks, allA
 }
 
 export function buildAllSetups(assets, benchmarks, dailyBenchmarks, eventGuard) {
+  const now = Date.now();
   const list = [];
+
   for (const asset of Object.values(assets || {})) {
-    const setup = buildSetupFromSignals({
+    const sym = asset?.symbol;
+    if (!sym) continue;
+    const fresh = buildSetupFromSignals({
       asset,
       benchmarks,
       dailyBenchmarks,
       allAssets: assets,
       eventGuard,
     });
-    if (setup) list.push(setup);
+
+    // If an avoid warning fires, clear any pinned directional setup and show the avoid warning
+    if (fresh?.direction === 'avoid') {
+      pinnedSetups.delete(sym);
+      list.push(fresh);
+      continue;
+    }
+
+    // Check existing pinned directional setup for stop/target/expiry invalidation
+    const existing = pinnedSetups.get(sym);
+    if (existing) {
+      const expired = now >= Date.parse(existing.expiresAt);
+      const px = asset.price;
+      const hitStop =
+        px > 0 &&
+        (existing.direction === 'long' ? px <= existing.stop : px >= existing.stop);
+      const hitTarget =
+        px > 0 &&
+        (existing.direction === 'long' ? px >= existing.target : px <= existing.target);
+
+      if (expired || hitStop || hitTarget) {
+        pinnedSetups.delete(sym);
+      } else {
+        // Keep pinned setup stable; refresh its live signalsUsed if fresh agrees in direction
+        if (fresh && fresh.direction === existing.direction) {
+          existing.signalsUsed = fresh.signalsUsed;
+          existing.confidence = fresh.confidence;
+        }
+        list.push(existing);
+        continue;
+      }
+    }
+
+    if (fresh && (fresh.direction === 'long' || fresh.direction === 'short')) {
+      pinnedSetups.set(sym, fresh);
+      list.push(fresh);
+    }
   }
   // Sort: highest confidence first, directional opportunities before avoid warnings, newest first
   return list.sort((a, b) => {

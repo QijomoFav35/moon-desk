@@ -224,8 +224,20 @@ export class TrackRecordService {
     const wins = this.records.filter((r) => r.status === 'hit_target').length;
     const losses = this.records.filter((r) => r.status === 'stopped_out').length;
     const expired = this.records.filter((r) => r.status === 'expired').length;
+    const closed = this.records.filter((r) => r.status !== 'open');
+    const profitableClosed = closed.filter((r) => (r.returnPct ?? 0) > 0).length;
     const decided = wins + losses;
     const winRate = decided > 0 ? Number(((wins / decided) * 100).toFixed(1)) : null;
+    const directionalWinRate =
+      closed.length > 0 ? Number(((profitableClosed / closed.length) * 100).toFixed(1)) : null;
+    const avgReturnPct =
+      closed.length > 0
+        ? Number(
+            (
+              closed.reduce((sum, r) => sum + (Number(r.returnPct) || 0), 0) / closed.length
+            ).toFixed(2)
+          )
+        : null;
 
     return {
       storageMode: this.storageMode,
@@ -235,7 +247,10 @@ export class TrackRecordService {
         wins,
         losses,
         expired,
+        profitableClosed,
         winRate,
+        directionalWinRate,
+        avgReturnPct,
       },
       setups: this.records,
     };
