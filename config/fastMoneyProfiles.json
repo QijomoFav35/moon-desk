@@ -1,0 +1,319 @@
+{
+  "generatedAt": "2026-12-20T08:46:51.107Z",
+  "lookbackHours": 72,
+  "feeModel": "Moon.com (1% open + variable ROI gain fee + 5 bps slippage)",
+  "profiles": {
+    "HYPE": {
+      "symbol": "HYPE",
+      "coin": "HYPE",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.099,
+        "sigma5mPct": 0.222,
+        "varianceRatio5": 1,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 14.5,
+          "x150": 3.1,
+          "x100": 0.6,
+          "x50": 0
+        },
+        "btcLeadCorr": 0.027
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MOMENTUM_BURST",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 39,
+          "winRate": 20.5,
+          "bustRate": 0,
+          "expectancyStakeR": -0.032
+        },
+        "outOfSample": {
+          "trades": 16,
+          "winRate": 6.3,
+          "bustRate": 0,
+          "expectancyStakeR": -0.021,
+          "mcP95DdR": 0.53
+        }
+      }
+    },
+    "DOGE": {
+      "symbol": "DOGE",
+      "coin": "DOGE",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.097,
+        "sigma5mPct": 0.216,
+        "varianceRatio5": 1,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 7.5,
+          "x150": 2.1,
+          "x100": 0.8,
+          "x50": 0.1
+        },
+        "btcLeadCorr": 0.114
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MOMENTUM_BURST",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 43,
+          "winRate": 30.2,
+          "bustRate": 0,
+          "expectancyStakeR": -0.007
+        },
+        "outOfSample": {
+          "trades": 18,
+          "winRate": 16.7,
+          "bustRate": 0,
+          "expectancyStakeR": -0.03,
+          "mcP95DdR": 0.88
+        }
+      }
+    },
+    "PEPE": {
+      "symbol": "PEPE",
+      "coin": "kPEPE",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.139,
+        "sigma5mPct": 0.324,
+        "varianceRatio5": 1.08,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 22.1,
+          "x150": 7.2,
+          "x100": 2.2,
+          "x50": 0.3
+        },
+        "btcLeadCorr": 0.067
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MOMENTUM_BURST",
+        "leverage": 150,
+        "zThresh": 2.2,
+        "inSample": {
+          "trades": 8,
+          "winRate": 62.5,
+          "bustRate": 0,
+          "expectancyStakeR": 0.16
+        },
+        "outOfSample": {
+          "trades": 5,
+          "winRate": 60,
+          "bustRate": 0,
+          "expectancyStakeR": -0.019,
+          "mcP95DdR": 1.52
+        }
+      }
+    },
+    "SUI": {
+      "symbol": "SUI",
+      "coin": "SUI",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.102,
+        "sigma5mPct": 0.236,
+        "varianceRatio5": 1.08,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 9.3,
+          "x150": 2.2,
+          "x100": 0.8,
+          "x50": 0
+        },
+        "btcLeadCorr": 0.134
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MEAN_REVERT_FADE",
+        "leverage": 25,
+        "zThresh": 1.8,
+        "inSample": {
+          "trades": 14,
+          "winRate": 35.7,
+          "bustRate": 0,
+          "expectancyStakeR": -0.033
+        },
+        "outOfSample": {
+          "trades": 4,
+          "winRate": 25,
+          "bustRate": 0,
+          "expectancyStakeR": -0.007,
+          "mcP95DdR": 0.08
+        }
+      }
+    },
+    "TRUMP": {
+      "symbol": "TRUMP",
+      "coin": "TRUMP",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.13,
+        "sigma5mPct": 0.291,
+        "varianceRatio5": 1.01,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 18.4,
+          "x150": 6.1,
+          "x100": 1.4,
+          "x50": 0.1
+        },
+        "btcLeadCorr": 0.077
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "BTC_LEAD_LAG",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 53,
+          "winRate": 45.3,
+          "bustRate": 0,
+          "expectancyStakeR": -0.004
+        },
+        "outOfSample": {
+          "trades": 4,
+          "winRate": 25,
+          "bustRate": 0,
+          "expectancyStakeR": -0.026,
+          "mcP95DdR": 0.21
+        }
+      }
+    },
+    "FARTCOIN": {
+      "symbol": "FARTCOIN",
+      "coin": "FARTCOIN",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.201,
+        "sigma5mPct": 0.474,
+        "varianceRatio5": 1.11,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 31.5,
+          "x150": 13,
+          "x100": 5.1,
+          "x50": 0.6
+        },
+        "btcLeadCorr": 0.045
+      },
+      "maxSafeLeverage": 150,
+      "bestStrategy": {
+        "strategy": "MEAN_REVERT_FADE",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 38,
+          "winRate": 26.3,
+          "bustRate": 0,
+          "expectancyStakeR": -0.061
+        },
+        "outOfSample": {
+          "trades": 27,
+          "winRate": 33.3,
+          "bustRate": 0,
+          "expectancyStakeR": -0.024,
+          "mcP95DdR": 1.24
+        }
+      }
+    },
+    "PUMP": {
+      "symbol": "PUMP",
+      "coin": "PUMP",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4321,
+        "sigma1mPct": 0.127,
+        "sigma5mPct": 0.266,
+        "varianceRatio5": 0.87,
+        "empiricalRegime": "MEAN_REVERT",
+        "wickBustRatePct": {
+          "x250": 19.2,
+          "x150": 4.2,
+          "x100": 0.9,
+          "x50": 0
+        },
+        "btcLeadCorr": 0.022
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MEAN_REVERT_FADE",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 26,
+          "winRate": 46.2,
+          "bustRate": 0,
+          "expectancyStakeR": -0.029
+        },
+        "outOfSample": {
+          "trades": 14,
+          "winRate": 42.9,
+          "bustRate": 0,
+          "expectancyStakeR": -0.011,
+          "mcP95DdR": 0.44
+        }
+      }
+    },
+    "WIF": {
+      "symbol": "WIF",
+      "coin": "WIF",
+      "status": "EXPERIMENTAL_CAUTION",
+      "combosTried": 45,
+      "fingerprint": {
+        "barsCount": 4320,
+        "sigma1mPct": 0.14,
+        "sigma5mPct": 0.304,
+        "varianceRatio5": 0.95,
+        "empiricalRegime": "MIXED",
+        "wickBustRatePct": {
+          "x250": 19.6,
+          "x150": 5.7,
+          "x100": 1.4,
+          "x50": 0
+        },
+        "btcLeadCorr": 0.063
+      },
+      "maxSafeLeverage": 250,
+      "bestStrategy": {
+        "strategy": "MEAN_REVERT_FADE",
+        "leverage": 25,
+        "zThresh": 1.4,
+        "inSample": {
+          "trades": 33,
+          "winRate": 27.3,
+          "bustRate": 0,
+          "expectancyStakeR": -0.046
+        },
+        "outOfSample": {
+          "trades": 29,
+          "winRate": 24.1,
+          "bustRate": 0,
+          "expectancyStakeR": -0.015,
+          "mcP95DdR": 0.72
+        }
+      }
+    }
+  }
+}

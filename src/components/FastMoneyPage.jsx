@@ -206,6 +206,7 @@ export default function FastMoneyPage({ fastMoney, onBack }) {
                 <th>L2 OBI(5)</th>
                 <th>Burst</th>
                 <th>1m ATR</th>
+                <th>250× Bust%</th>
                 <th>Regime</th>
               </tr>
             </thead>
@@ -243,7 +244,10 @@ export default function FastMoneyPage({ fastMoney, onBack }) {
                   </td>
                   <td>{t.flow?.burstRatio != null ? `${t.flow.burstRatio}×` : '—'}</td>
                   <td>{t.volatility?.atr1mPct != null ? `${t.volatility.atr1mPct}%` : '—'}</td>
-                  <td>{t.volatility?.regime || '—'}</td>
+                  <td className={(t.profile?.wickBust250Pct || 0) >= 25 ? 'text-bear' : 'text-amber'}>
+                    {t.profile?.wickBust250Pct != null ? `${t.profile.wickBust250Pct}%` : '—'}
+                  </td>
+                  <td>{t.volatility?.regime || t.profile?.empiricalRegime || '—'}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,7 +1,24 @@
 import WebSocket from 'ws';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { estimateRoiFeePct } from '../../shared/fees.js';
 import { logStepFailure } from '../safeError.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROFILES_PATH = path.resolve(__dirname, '../../config/fastMoneyProfiles.json');
+
+export function loadFastMoneyProfiles() {
+  try {
+    if (!fs.existsSync(PROFILES_PATH)) return {};
+    const parsed = JSON.parse(fs.readFileSync(PROFILES_PATH, 'utf8'));
+    return parsed?.profiles || {};
+  } catch {
+    return {};
+  }
+}
 
 const HL_WS_URL = 'wss://api.hyperliquid.xyz/ws';
 const HL_INFO_URL = 'https://api.hyperliquid.xyz/info';
@@ -216,6 +233,7 @@ export function computeFastMoneyPrediction({
   book = null,
   candles1m = [],
   btcFlow5s = null,
+  profile = null,
   nowTs = Date.now(),
 }) {
   if (!price || price <= 0) return null;
@@ -260,11 +278,12 @@ export function computeFastMoneyPrediction({
   const confidencePct = Math.round(Math.max(probUp, probDown) * 100);
 
   // Dynamic survivable leverage: bust distance (100 / lev) MUST clear 2.0 * 1m ATR
-  // so 2-second noise doesn't liquidate a winning 5-minute call
+  // AND respect the empirical 72h intrabar wick-bust ceiling from fastMoneyProfiles.json
   const noiseBarrierPct = Math.max(0.34, vol.atr1mPct * 2.0);
-  const recommendedLeverage = clamp(Math.floor(100 / noiseBarrierPct), 10, 300);
+  const empiricalCap = profile?.maxSafeLeverage || 300;
+  const recommendedLeverage = clamp(Math.floor(100 / noiseBarrierPct), 10, Math.min(300, empiricalCap));
   const bustDistancePct = Number((100 / recommendedLeverage).toFixed(2));
-  const safeFor250x = noiseBarrierPct <= 0.4;
+  const safeFor250x = noiseBarrierPct <= 0.4 && empiricalCap >= 250;
 
   // Expected 5m move target & Moon.com fee-adjusted edge check
   const targetMovePct = Number(
@@ -322,6 +341,16 @@ export function computeFastMoneyPrediction({
     book: bookStats,
     volatility: vol,
     btcLead: Number(btcLead.toFixed(2)),
+    profile: profile
+      ? {
+          status: profile.status,
+          empiricalRegime: profile.fingerprint?.empiricalRegime,
+          wickBust250Pct: profile.fingerprint?.wickBustRatePct?.x250,
+          maxSafeLeverage: profile.maxSafeLeverage,
+          oosExpectancyR: profile.bestStrategy?.outOfSample?.expectancyStakeR ?? null,
+          oosWinRate: profile.bestStrategy?.outOfSample?.winRate ?? null,
+        }
+      : null,
     updatedAt: nowTs,
   };
 }
@@ -371,6 +400,7 @@ export class FastMoneyEngine {
     this.latest = {};
     this.lockedPredictions = []; // active + resolved 5m predictions (capped at 120)
     this.lastLockedWindowTs = null;
+    this.profiles = loadFastMoneyProfiles();
 
     for (const sym of Object.values(COIN_TO_SYMBOL)) {
       this.trades[sym] = [];
@@ -537,6 +567,7 @@ export class FastMoneyEngine {
         book: this.books[tok.symbol] || null,
         candles1m: this.candles1m[tok.symbol] || [],
         btcFlow5s,
+        profile: this.profiles[tok.symbol] || null,
         nowTs: now,
       });
     }
