@@ -277,33 +277,72 @@ export function computeFastMoneyPrediction({
   const direction = probUp >= 0.5 ? 'UP' : 'DOWN';
   const confidencePct = Math.round(Math.max(probUp, probDown) * 100);
 
-  // Dynamic survivable leverage: bust distance (100 / lev) MUST clear 2.0 * 1m ATR
-  // AND respect the empirical 72h intrabar wick-bust ceiling from fastMoneyProfiles.json
+  // Sensible fast-money leverage (10x–35x sweet spot) so 15x–25x traders can hold the full 5m window
+  // without getting wicked out by 1-minute noise, plus high-lev ceiling for reference
   const noiseBarrierPct = Math.max(0.34, vol.atr1mPct * 2.0);
   const empiricalCap = profile?.maxSafeLeverage || 300;
-  const recommendedLeverage = clamp(Math.floor(100 / noiseBarrierPct), 10, Math.min(300, empiricalCap));
+  const maxSurvivableLeverage = clamp(Math.floor(100 / noiseBarrierPct), 10, Math.min(300, empiricalCap));
+  const recommendedLeverage = clamp(Math.round(100 / Math.max(2.8, vol.atr1mPct * 14)), 10, 35);
   const bustDistancePct = Number((100 / recommendedLeverage).toFixed(2));
   const safeFor250x = noiseBarrierPct <= 0.4 && empiricalCap >= 250;
 
-  // Expected 5m move target & Moon.com fee-adjusted edge check
+  // Expected 5m move target & 5m expected range (low -> high)
   const targetMovePct = Number(
     clamp(vol.expected5mMovePct * (1.1 + edge * 1.6), 0.45, 3.5).toFixed(2)
   );
   const estGainFeePct = estimateRoiFeePct(targetMovePct);
 
-  // Actionable fast-money bet requires:
+  // 4 simple, transparent rules that must align for a 5-minute hint
+  const isUp = direction === 'UP';
+  const buyersLeading = isUp ? flow5s.ofi >= 0.15 || flow60s.ofi >= 0.15 : flow5s.ofi <= -0.15 || flow60s.ofi <= -0.15;
+  const bookStacked = isUp ? bookStats.obi5 >= 0.12 : bookStats.obi5 <= -0.12;
+  const momentumAligned = isUp ? z >= 0.58 : z <= -0.58;
+  const cleanSpread = bookStats.spreadBps <= 12 && flow60s.count >= 3;
+  const rules = [
+    { id: 'flow', label: isUp ? 'Buyers leading tape' : 'Sellers leading tape', pass: buyersLeading },
+    { id: 'book', label: isUp ? 'Buy wall support' : 'Sell wall pressure', pass: bookStacked },
+    { id: 'signal', label: 'Strong 5m edge (≥64%)', pass: momentumAligned },
+    { id: 'liquidity', label: 'Active & tight spread', pass: cleanSpread },
+  ];
+  const rulesPassed = rules.filter((r) => r.pass).length;
+
+  // Actionable fast-money hint requires:
   // 1) Probability >= 64% (|z| >= 0.58)
-  // 2) Live orderbook spread <= 12 bps
-  // 3) Live trade flow present (at least 3 trades in last 60s)
+  // 2) Live orderbook spread <= 12 bps & active tape (>= 3 trades in 60s)
+  // 3) Target move >= 0.55%
   const isActionable =
     confidencePct >= 64 &&
-    bookStats.spreadBps <= 12 &&
-    flow60s.count >= 3 &&
+    cleanSpread &&
     targetMovePct >= 0.55;
 
-  const isUp = direction === 'UP';
   const targetPrice = roundPx(isUp ? price * (1 + targetMovePct / 100) : price * (1 - targetMovePct / 100));
+  const pullBackPct = Number(clamp(vol.atr1mPct * 1.3, 0.25, 1.2).toFixed(2));
+  const stopPrice = roundPx(isUp ? price * (1 - pullBackPct / 100) : price * (1 + pullBackPct / 100));
   const bustPrice = roundPx(isUp ? price * (1 - bustDistancePct / 100) : price * (1 + bustDistancePct / 100));
+  const rangeLow = roundPx(Math.min(price, targetPrice, stopPrice));
+  const rangeHigh = roundPx(Math.max(price, targetPrice, stopPrice));
+
+  // Net estimated profit on a $100 bet if the 5m target hits
+  const estNetProfitOn100 = Number(
+    Math.max(0, 100 * (targetMovePct / 100) * recommendedLeverage * (1 - estGainFeePct / 100) - 1).toFixed(2)
+  );
+
+  // Plain-English 1-sentence hint summary (no jargon)
+  let hintSummary = 'Quiet or mixed tape — wait for a clearer 5-minute push.';
+  if (isActionable) {
+    const sideWord = isUp ? 'Buyers' : 'Sellers';
+    const moveWord = isUp ? 'push higher' : 'drop lower';
+    const bookPhrase = bookStacked ? (isUp ? 'with strong bids underneath' : 'with heavy offers overhead') : 'on fast order flow';
+    const btcPhrase =
+      isUp && btcLead >= 0.25
+        ? ' while BTC is lifting'
+        : !isUp && btcLead <= -0.25
+        ? ' while BTC is sliding'
+        : '';
+    hintSummary = `${sideWord} are taking control ${bookPhrase}${btcPhrase} — likely to ${moveWord} toward ${targetPrice} within 5 minutes.`;
+  } else if (rulesPassed >= 2) {
+    hintSummary = `${isUp ? 'Upward' : 'Downward'} lean forming (${rulesPassed}/4 rules met) — wait for confirmation.`;
+  }
 
   // Current 5-minute clock boundary timestamps
   const FIVE_MIN_MS = 5 * 60 * 1000;
@@ -321,12 +360,20 @@ export function computeFastMoneyPrediction({
     zScore: z,
     isActionable,
     recommendedLeverage,
+    maxSurvivableLeverage,
     safeFor250x,
     bustDistancePct,
     bustPrice,
+    stopPrice,
     targetMovePct,
     targetPrice,
+    rangeLow,
+    rangeHigh,
     estGainFeePct,
+    estNetProfitOn100,
+    rules,
+    rulesPassed,
+    hintSummary,
     windowStartTs,
     windowEndTs,
     secondsRemaining: Math.max(0, Math.ceil((windowEndTs - nowTs) / 1000)),
