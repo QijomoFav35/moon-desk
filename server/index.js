@@ -21,6 +21,7 @@ import { CatalystPulseService } from './catalystPulse.js';
 import { FourModuleOrchestrator } from './modules/fourModuleOrchestrator.js';
 import { evaluatePreMoveUniverse } from './modules/preMoveModule.js';
 import { evaluateScalpUniverse } from './modules/scalpModule.js';
+import { FastMoneyEngine } from './modules/fastMoneyEngine.js';
 import { SignalStabilityTracker } from './signalTracker.js';
 import { collectAllCatalysts } from './signals/catalystContextSignal.js';
 import { analyzeChartStructure } from './chartStructure.js';
@@ -51,6 +52,7 @@ const preMarketBrief = new PreMarketBriefService(store);
 const myTrades = new PersonalTradeTracker(store);
 const optionsFlow = new OptionsFlowService();
 const catalystPulse = new CatalystPulseService();
+const fastMoney = new FastMoneyEngine(store);
 const signalTracker = new SignalStabilityTracker();
 const v2Engine = new FourModuleOrchestrator({
   store,
@@ -189,6 +191,7 @@ function buildFullPayload(wagerUsd = 100) {
     funnel: v2Engine.getFunnel(),
     preMove,
     scalps,
+    fastMoney: fastMoney.getSnapshot(),
     stale: snap.stale,
     rateLimitedSources: snap.rateLimitedSources,
     cryptoProvider: snap.cryptoProvider,
@@ -269,6 +272,10 @@ app.get('/api/pre-move', (_req, res) => {
 app.get('/api/scalps', (_req, res) => {
   const payload = buildFullPayload(100);
   res.json(payload.scalps || { setups: [], rows: [] });
+});
+
+app.get('/api/fast-money', (_req, res) => {
+  res.json(fastMoney.getSnapshot());
 });
 
 app.get('/api/v2/status', (_req, res) => {
@@ -545,6 +552,7 @@ myTrades.init().catch((err) => {
 eventGuard.start();
 optionsFlow.start();
 catalystPulse.start();
+fastMoney.start().catch((err) => logStepFailure('FastMoney', 'start', err));
 v2Engine.start().catch((err) => logStepFailure('FourModuleOrchestrator', 'start', err));
 
 hub.start().catch((err) => {

@@ -9,6 +9,7 @@ import TrackRecordPage from './components/TrackRecordPage';
 import HowItWorksPage from './components/HowItWorksPage';
 import TrendsPage from './components/TrendsPage';
 import AlertLogPage from './components/AlertLogPage';
+import FastMoneyPage from './components/FastMoneyPage';
 import OpportunityFeed from './components/OpportunityFeed';
 import OnboardingModal from './components/OnboardingModal';
 import { fmtPrice, fmtUsd } from './utils/format';
@@ -503,6 +504,13 @@ export default function App() {
           </button>
           <button
             type="button"
+            className={`btn-sm ${route === '/fast-money' ? 'alert-active' : ''}`}
+            onClick={() => navigate(route === '/fast-money' ? '/' : '/fast-money')}
+          >
+            Fast Money
+          </button>
+          <button
+            type="button"
             className={`btn-sm ${route === '/alerts' ? 'alert-active' : ''}`}
             onClick={() => navigate(route === '/alerts' ? '/' : '/alerts')}
           >
@@ -546,6 +554,8 @@ export default function App() {
 
       {route === '/track-record' ? (
         <TrackRecordPage onBack={() => navigate('/')} />
+      ) : route === '/fast-money' ? (
+        <FastMoneyPage fastMoney={snapshot?.fastMoney} onBack={() => navigate('/')} />
       ) : route === '/alerts' ? (
         <AlertLogPage onBack={() => navigate('/')} />
       ) : route === '/trends' ? (

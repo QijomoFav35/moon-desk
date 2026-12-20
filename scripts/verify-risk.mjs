@@ -140,6 +140,10 @@ import {
 import { SignalStabilityTracker } from '../server/signalTracker.js';
 import { detectPreMoveSetup } from '../server/modules/preMoveModule.js';
 import { detectScalpSetup } from '../server/modules/scalpModule.js';
+import {
+  computeFastMoneyPrediction,
+  gradeLockedPrediction,
+} from '../server/modules/fastMoneyEngine.js';
 
 // P0 Aggregate portfolio risk limits & emergency suspension
 const okPort = evaluatePortfolioRisk({ netLossUsd: 10, wagerUsd: 34.48 }, { accountSize: 1000, riskPct: 1, maxPortfolioRiskPct: 3 }, { risk: 15, available: 900, realized: 0, drawdown: 0 });
@@ -345,3 +349,69 @@ const scalpDiv = detectScalpSetup({
 assert.equal(scalpDiv.qualified, false);
 assert.equal(scalpDiv.statusLabel, 'DIVERGENCE');
 console.log('Moon-fee-aware Scalp Engine pattern, fee-floor, event-mute, and divergence checks passed');
+
+// Fast Money 5-Minute Microstructure Engine tests
+const fmNow = Date.now();
+const fmTrades = Array.from({ length: 20 }, (_, i) => ({
+  side: i % 5 === 0 ? 'A' : 'B',
+  px: 10.0 + i * 0.002,
+  sz: 500,
+  time: fmNow - (20 - i) * 600,
+}));
+const fmBook = {
+  bids: [
+    { px: 10.039, sz: 12000 },
+    { px: 10.038, sz: 9000 },
+    { px: 10.037, sz: 8000 },
+  ],
+  asks: [
+    { px: 10.041, sz: 2500 },
+    { px: 10.042, sz: 3000 },
+    { px: 10.043, sz: 3000 },
+  ],
+};
+const fmCandles = Array.from({ length: 30 }, (_, i) => {
+  const base = 9.92 + i * 0.004 + (i % 2 === 0 ? 0.025 : -0.018);
+  return {
+    ts: fmNow - (30 - i) * 60000,
+    open: base,
+    high: base + 0.028,
+    low: base - 0.022,
+    close: base + 0.012,
+    volume: 10000,
+  };
+});
+const fmPred = computeFastMoneyPrediction({
+  symbol: 'HYPE',
+  price: 10.04,
+  trades: fmTrades,
+  book: fmBook,
+  candles1m: fmCandles,
+  btcFlow5s: { ofi: 0.72, retPct: 0.12 },
+  nowTs: fmNow,
+});
+assert.equal(fmPred.isActionable, true);
+assert.equal(fmPred.direction, 'UP');
+assert.ok(fmPred.confidencePct >= 64);
+assert.ok(fmPred.recommendedLeverage >= 10 && fmPred.recommendedLeverage <= 300);
+assert.ok(fmPred.bustPrice < fmPred.price && fmPred.targetPrice > fmPred.price);
+
+// Grading: WIN vs intrabar BUSTED check
+const gradedWin = gradeLockedPrediction(
+  { direction: 'UP', entryPrice: 10.0, bustPrice: 9.94 },
+  10.12,
+  10.15,
+  9.97
+);
+assert.equal(gradedWin.outcome, 'WIN');
+assert.equal(gradedWin.busted, false);
+
+const gradedBust = gradeLockedPrediction(
+  { direction: 'UP', entryPrice: 10.0, bustPrice: 9.96 },
+  10.12,
+  10.15,
+  9.95
+);
+assert.equal(gradedBust.outcome, 'BUSTED');
+assert.equal(gradedBust.busted, true);
+console.log('Fast Money 5m microstructure math (OFI, L2 OBI, microprice, dynamic leverage, intrabar bust grading) passed');
